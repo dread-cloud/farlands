@@ -1,0 +1,11 @@
+.gradle/
+build/
+run/
+dist/
+*.rbxl
+*.rbxlx
+*.log
+.env
+secrets*
+.idea/
+.vscode/

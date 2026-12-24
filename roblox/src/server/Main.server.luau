@@ -1,0 +1,159 @@
+--!strict
+-- The Roblox server: gathers every player's inputs, talks to the plugin a few times a second, and
+-- hands each player their part of the answer.
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage.Shared
+local Bridge = require(Shared.Bridge)
+local Inputs = require(Shared.Inputs)
+local Replicator = require(Shared.Replicator)
+local Config = require(script.Parent.Config)
+
+type Member = { player: Player, id: string, attempt: number, inputs: { { any } }, out: { any }, allowance: number, last: number }
+local members: { [string]: Member } = {}
+
+local remote = Instance.new("RemoteEvent")
+remote.Name = "Farlands"
+remote.Parent = ReplicatedStorage
+
+-- https keeps the secret and the players' data private on the way. Plain http is for Studio only.
+local loopback = string.match(Config.url, "^http://127%.0%.0%.1[:/]") or string.match(Config.url, "^http://localhost[:/]")
+if not (string.match(Config.url, "^https://") or (RunService:IsStudio() and loopback)) then
+	error("Config.url must start with https:// (http://127.0.0.1 works in Studio only)")
+end
+local secret = HttpService:GetSecret(Config.secret):AddPrefix("Bearer ")
+local job: string? = game.JobId -- empty in Studio
+local serverId = if job and job ~= "" then job else "studio-" .. HttpService:GenerateGUID(false)
+
+local bridge = Bridge.new(function(body: string)
+	local ok, r = pcall(function()
+		return HttpService:RequestAsync({
+			Url = Config.url .. "/v1/sync",
+			Method = "POST",
+			Headers = { Authorization = secret, ["Content-Type"] = "application/json", ["X-Farlands-Server"] = serverId } :: any,
+			Body = body,
+		})
+	end)
+	if not ok then return false, 0, "" end
+	return true, r.StatusCode, r.Body or ""
+end, function(value)
+	return HttpService:JSONEncode(value)
+end, function(text)
+	return HttpService:JSONDecode(text)
+end)
+
+local replicator = Replicator.new(function(id, kind, payload)
+	local m = members[id]
+	if m then table.insert(m.out, { kind, payload }) end
+end, Config.radius)
+
+-- An invisible, fixed body: Roblox's own movement and camera controls need a Humanoid to work with.
+-- Where the player really is comes from Minecraft.
+local function giveBody(player: Player)
+	local model = Instance.new("Model")
+	model.Name = player.Name
+	local root = Instance.new("Part")
+	root.Name = "HumanoidRootPart"
+	root.Size = Vector3.new(2, 2, 1)
+	local head = Instance.new("Part")
+	head.Name = "Head"
+	head.Size = Vector3.one
+	for _, part in { root, head } do
+		part.Transparency = 1
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.Parent = model
+	end
+	local humanoid = Instance.new("Humanoid")
+	humanoid.RequiresNeck = false
+	humanoid.EvaluateStateMachine = false
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	humanoid.Parent = model
+	model.PrimaryPart = root
+	model.Parent = workspace
+	player.Character = model
+end
+
+Players.CharacterAutoLoads = false
+Players.PlayerAdded:Connect(giveBody)
+for _, player in Players:GetPlayers() do
+	giveBody(player)
+end
+
+remote.OnServerEvent:Connect(function(player: Player, message: any)
+	local id = tostring(player.UserId)
+	local m = members[id]
+	if message == "ready" then -- the player's game is listening, so it's safe to join them
+		if not m then members[id] = { player = player, id = id, attempt = 1, inputs = {}, out = {}, allowance = 60, last = os.clock() } end
+		return
+	end
+	if not m then return end
+	if message == "rejoin" then
+		m.attempt += 1
+		m.inputs = {}
+		return
+	end
+	if type(message) ~= "table" or #message > Inputs.MAX then return end
+	-- 20 steps a second is normal; allow bursts after a hiccup, not a flood.
+	local now = os.clock()
+	m.allowance = math.min(120, m.allowance + (now - m.last) * 40)
+	m.last = now
+	for _, raw in message do
+		if m.allowance < 1 then break end
+		m.allowance -= 1
+		local input = Inputs.check(raw)
+		if input then
+			table.insert(m.inputs, input)
+			if input[1] == "move" then replicator:moved(id, input[2], input[4]) end
+		end
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(player: Player)
+	local id = tostring(player.UserId)
+	members[id] = nil
+	replicator:remove(id)
+	if player.Character then player.Character:Destroy() end
+end)
+
+local function sync()
+	local players: { Bridge.Player } = {}
+	local ready = bridge:ready()
+	for _, m in members do
+		table.insert(players, { id = m.id, name = m.player.Name, attempt = m.attempt, inputs = if ready then Inputs.take(m.inputs) else {} })
+	end
+	for _, event in bridge:sync(players, os.clock()) do
+		replicator:event(event)
+	end
+	for id, m in members do
+		replicator:step(id, 3)
+		if #m.out > 0 then
+			remote:FireClient(m.player, m.out)
+			m.out = {}
+		end
+		if m.player:GetAttribute("Problem") ~= bridge.problem then m.player:SetAttribute("Problem", bridge.problem) end
+	end
+end
+
+game:BindToClose(function()
+	members = {}
+	bridge.waitUntil = 0
+	sync() -- everyone leaves Minecraft now rather than when the plugin notices
+end)
+
+local idle = true
+while true do
+	local started = os.clock()
+	if next(members) or not idle then
+		idle = next(members) == nil
+		local ok, problem = pcall(sync)
+		if not ok then warn("Farlands:", problem) end
+	end
+	task.wait(math.max(0, 1 / Bridge.PER_SECOND - (os.clock() - started)))
+end

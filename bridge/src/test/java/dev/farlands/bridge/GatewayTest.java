@@ -1,0 +1,122 @@
+package dev.farlands.bridge;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.logging.Logger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class GatewayTest {
+    private static final String SECRET = "a-test-secret-that-is-long-enough-000";
+    private final List<String> log = new ArrayList<>();
+    private final HttpClient http = HttpClient.newHttpClient();
+    private Gateway gateway;
+    private Host host;
+
+    @BeforeEach
+    void start() throws Exception {
+        gateway = new Gateway(new Gateway.Settings("127.0.0.1", 0, SECRET, 2, 2), (h, who) -> {
+            host = h;
+            log.add("join " + who.username());
+            return new PlayerLink() {
+                @Override
+                public void input(JsonArray inputs) {
+                    for (JsonElement i : inputs) log.add(who.username() + i);
+                }
+
+                @Override
+                public void close(String reason) {
+                    log.add("leave " + who.username());
+                }
+            };
+        }, state -> "{\"n\":\"block" + state + "\"}", Logger.getAnonymousLogger());
+    }
+
+    @AfterEach
+    void stop() {
+        gateway.close();
+    }
+
+    private HttpResponse<String> post(String secret, String server, String body) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + gateway.port() + "/v1/sync"))
+                .header("Authorization", "Bearer " + secret).header("X-Farlands-Server", server).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String sync(int batch, long ack, String players) throws Exception {
+        HttpResponse<String> r = post(SECRET, "server-one", "{\"version\":1,\"batch\":" + batch + ",\"ack\":" + ack + ",\"players\":" + players + "}");
+        assertEquals(200, r.statusCode(), r.body());
+        return r.body();
+    }
+
+    private static String player(int id, String inputs) {
+        return "{\"id\":\"" + id + "\",\"name\":\"P" + id + "\",\"attempt\":1,\"inputs\":" + inputs + "}";
+    }
+
+    @Test
+    void onlyTheSecretGetsIn() throws Exception {
+        String body = "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":[" + player(1, "[]") + "]}";
+        assertEquals(401, post("wrong", "server-one", body).statusCode());
+        assertEquals(401, post(SECRET + "x", "server-one", body).statusCode());
+        assertTrue(log.isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> new Gateway.Settings("127.0.0.1", 0, "short", 1, 1));
+    }
+
+    @Test
+    void playersJoinPlayAndLeave() throws Exception {
+        sync(1, 0, "[" + player(1, "[]") + "]");
+        sync(2, 0, "[" + player(1, "[[\"slot\",3]]") + "]");
+        sync(2, 0, "[" + player(1, "[[\"slot\",3]]") + "]"); // a retry isn't played twice
+        sync(3, 0, "{}"); // how some Lua encoders write an empty list
+        assertEquals(List.of("join P1", "P1[\"slot\",3]", "leave P1"), log);
+    }
+
+    @Test
+    void badInputHurtsNobodyElse() throws Exception {
+        sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        sync(2, 0, "[" + player(1, "[[\"move\",1e99,0,0,0,0,0]]") + "," + player(2, "[[\"slot\",1]]") + "]");
+        assertEquals(List.of("join P1", "join P2", "P2[\"slot\",1]"), log);
+    }
+
+    @Test
+    void nonsenseIsRefused() throws Exception {
+        for (String bad : new String[]{"", "[]", "{}", "nope", "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":5}",
+                "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":[{\"id\":{}}]}"}) {
+            assertEquals(400, post(SECRET, "server-one", bad).statusCode(), bad);
+        }
+        assertEquals(426, post(SECRET, "server-one", "{\"version\":9,\"batch\":1,\"ack\":0,\"players\":[]}").statusCode());
+        assertEquals(413, post(SECRET, "server-one", " ".repeat(1 << 21)).statusCode());
+        assertEquals(400, post(SECRET, "bad name!", "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":[]}").statusCode());
+        assertTrue(log.isEmpty());
+    }
+
+    @Test
+    void chunksAreSentOnceForEveryone() throws Exception {
+        sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        Host.ChunkKey key = new Host.ChunkKey("w", 0, 0);
+        int[][] sections = {null, new int[4096]};
+        sections[1][0] = 7;
+        assertFalse(host.shares("1", key));
+        host.chunk("1", key, 0, sections);
+        assertTrue(host.shares("2", key));
+        assertFalse(host.shares("2", key), "sent again to someone who has it: must be read");
+        String first = sync(2, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        assertEquals(1, first.split("\"t\":\"chunk\"", -1).length - 1);
+        assertTrue(first.indexOf("block7") > 0 && first.indexOf("block7") < first.indexOf("\"t\":\"chunk\""), "described before it's used");
+        long seq = JsonParser.parseString(first).getAsJsonObject().get("seq").getAsLong();
+        host.unload("1", key);
+        assertFalse(sync(3, seq, "[" + player(1, "[]") + "," + player(2, "[]") + "]").contains("unload"), "someone still sees it");
+        host.unload("2", key);
+        assertTrue(sync(4, seq, "[" + player(1, "[]") + "," + player(2, "[]") + "]").contains("unload"));
+    }
+}

@@ -1,0 +1,16 @@
+# Where Roblox's servers reach this plugin. Roblox needs a public https:// address, so put a web proxy
+# or tunnel in front of this port and leave bind on 127.0.0.1 if it runs on this machine.
+bind: 127.0.0.1
+port: 8790
+
+# The password the Roblox game uses. Made on first start. Anyone who has it can join as any Roblox player.
+secret: ""
+
+# Put in front of Roblox players' names, so they can never match a Java player's.
+username-prefix: "+"
+
+# How many chunks away Roblox players see, at most.
+view-distance: 4
+
+max-roblox-servers: 10
+max-players-per-roblox-server: 50

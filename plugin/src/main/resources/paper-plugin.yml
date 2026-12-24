@@ -1,0 +1,6 @@
+name: Farlands
+version: '${version}'
+main: dev.farlands.plugin.FarlandsPlugin
+api-version: '26.3'
+description: Lets Roblox players join this Minecraft server.
+authors: [dread-cloud]
