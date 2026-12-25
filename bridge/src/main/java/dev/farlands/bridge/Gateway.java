@@ -199,7 +199,7 @@ public final class Gateway implements AutoCloseable {
             case "carry" -> 4; // window, from, to, how much
             case "press", "throw", "make" -> 3; // window, slot or recipe, and which button or how many
             case "quick" -> 2; // window, slot
-            case "close", "fly", "phrase", "leap" -> 1; // window; on or off; which one
+            case "close", "fly", "phrase", "leap", "glide" -> 1; // window; on or off; which one
             case "pick", "power", "create" -> 3; // window, choice, how; window and two effects; slot, item, count
             case "page" -> 2; // window, which
             case "copy" -> 3; // x, y, z

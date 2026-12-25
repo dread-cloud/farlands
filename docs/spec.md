@@ -50,7 +50,7 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 
 - What *others* do arrives a few tenths of a second late. Fine for building and exploring; not for
   fighting other players.
-- Elytra, slime, powder snow, bubble columns and currents don't affect movement on the Roblox side yet, so
+- Slime, powder snow, bubble columns and currents don't affect movement on the Roblox side yet, so
   the server will correct the player, or a river won't carry their boat along.
 - Riding: whoever steers something moves it on their own device, by Minecraft's rules, and the server checks it.
   Mobs that push against it don't, an animal's own effects (besides speed) aren't known to the game, and its health isn't
@@ -60,7 +60,7 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 - An item can get a new name once a minute, because Roblox allows players to write to others only that often
   outside its chat.
 - Shulker boxes, banners and signs are plain boxes, chest lids don't open, and mobs and players are boxes too.
-- With shapes added for private tests, elytra, capes, shields, tridents in a hand, blocks and heads worn on the head, armour
+- With shapes added for private tests, capes, shields, tridents in a hand, blocks and heads worn on the head, armour
   trims and dyed armour don't show, and all Java players have one of Minecraft's own skins.
 - Minecraft doesn't tell players when a trade sells out. It shows as soon as it's paid for and gives nothing.
 
@@ -68,4 +68,29 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 
 1. Try it on real devices; measure frame rate and memory on a cheap phone.
 2. Choose how it looks and sounds, then models for mobs, players and tools.
-3. Elytra. 4. Fighting: see how it feels with the delay. 5. Velocity.
+3. What's missing, from the top.
+
+## Missing for parity
+
+Everything a Java player has that a Roblox player doesn't, in the order it's planned. First what gets people
+corrected by the server or stuck, then what they'd miss every day, then looks.
+
+1. **Moving.** Swimming while sprinting (one block high, faster under water), slime and beds that bounce, honey,
+   powder snow, bubble columns, currents, Soul Speed, Depth Strider, Dolphin's Grace, being pushed by mobs and players,
+   tridents with Riptide, wind charges. Mobs pushing against what they ride, and currents carrying their boat.
+2. **Words in the world.** What signs say, writing signs and books, item frames' and maps' contents.
+3. **On the screen.** Boss bars, scoreboards, the player list with its header and footer, progress in advancements,
+   the health of what they ride, air left under water, frozen hearts and the absorption ones.
+4. **Fighting.** Measure how it feels with the delay, then choose what to do about it: the charge after a swing,
+   shields, bows and crossbows drawn as long as they should be, criticals and sweeps shown.
+5. **Things that happen.** Particles, explosions, fireworks, lightning, a block cracking as others break it, beacon beams,
+   chest lids, bells, pistons that slide.
+6. **Sounds** for everything, music and jukeboxes. Needs files that may be used.
+7. **Blocks that aren't blocks.** Signs, banners, shulker boxes, beds, heads, decorated pots, item frames, paintings,
+   displays from plugins, all in their real shape. Biomes' own colours for grass, leaves and water.
+8. **What people wear and hold.** Their own skins, capes, armour trims and dyes, shields and tridents in a hand, blocks and
+   heads on the head, the glint of enchanted things, their own hand and what's in it.
+9. **View and controls.** Third person, hiding the screen, auto-jump, picking a block, sorting and dragging items as in
+   Java's windows, the recipe book, custom resource packs of the server.
+10. **Animals and vehicles in motion.** Rowing, rearing, breeding hearts, leads.
+11. **Many servers behind one proxy** (Velocity), and following a transfer.

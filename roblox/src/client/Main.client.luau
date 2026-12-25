@@ -57,6 +57,9 @@ local driven: Ride.State? = nil -- and if they steer it, how it moves
 local was: Ride.State? = nil -- a tick ago
 local shownYaw: number? = nil -- which way it faced in the last picture
 local charging = false
+local glides, aloft = 0, false -- how often they spread their wings; whether the server says they fly before we know where
+local soared = 0 -- for how many ticks
+local eyes, eyesWere = Physics.EYE, Physics.EYE -- how high the camera is
 local bag = Bag.new()
 local recipes = Recipes.new()
 local words: { [number]: string } = {} -- names and texts from Minecraft, once Roblox has checked them
@@ -97,7 +100,7 @@ local function playing(): Physics.State?
 	return if health > 0 and not loading and not gone then state else nil
 end
 local function eye(s: Physics.State): { number }
-	return { s.position.x, s.position.y + Physics.EYE, s.position.z }
+	return { s.position.x, s.position.y + Physics.eye(s), s.position.z }
 end
 -- Which way: through the finger on the screen, or straight ahead
 local function towards(point: Vector2?): { number }
@@ -130,7 +133,7 @@ local function place(s: Physics.State, hit: Aim.Hit, now: number)
 	local there = world:get(x, y, z)
 	if there == nil or not world:look(there).replaceable then return end
 	local p, half = s.position, Physics.WIDTH / 2
-	if x < p.x + half and x + 1 > p.x - half and z < p.z + half and z + 1 > p.z - half and y < p.y + Physics.HEIGHT and y + 1 > p.y then return end
+	if x < p.x + half and x + 1 > p.x - half and z < p.z + half and z + 1 > p.z - half and y < p.y + s.tall and y + 1 > p.y then return end
 	sounds:play(`block.{world.looks[block].name}.place`, { x + 0.5, y + 0.5, z + 0.5 })
 	world:guess(x, y, z, block, now + 1.5)
 	renderer:block(x, y, z)
@@ -293,7 +296,8 @@ local on: { [string]: (any) -> () } = {
 		entities:clear()
 		entities.me = w.e
 		getOff()
-		pace.jump_boost, pace.levitation, pace.slow_falling = nil, nil, nil
+		pace.jump_boost, pace.levitation, pace.slow_falling, pace.glider, pace.rockets = nil, nil, nil, nil, nil
+		aloft = false
 		talk:hide()
 		window.book = nil
 		state = nil
@@ -311,16 +315,26 @@ local on: { [string]: (any) -> () } = {
 		local at = t.at
 		renderer:center(at[1], at[3])
 		renderer:follow(at[1], at[2], at[3])
-		state = Physics.start({ x = at[1], y = at[2], z = at[3] })
+		local new = Physics.start({ x = at[1], y = at[2], z = at[3] }, state)
+		if aloft then new.gliding, aloft = true, false end
+		state = new
 		before = { x = at[1], y = at[2], z = at[3] }
 		send("teleported", t.id)
+	end,
+	glide = function(g) -- the server started it, or doesn't agree that they do. Unless they've started again since
+		if g.on then
+			if state then state.gliding = not mount else aloft = true end
+		elseif g.n == glides then
+			aloft = false
+			if state then state.gliding = false end
+		end
 	end,
 	push = function(p)
 		local v = if state then state.velocity else nil
 		if state and v and not mount then state.velocity = if p.more then { x = v.x + p.v[1], y = v.y + p.v[2], z = v.z + p.v[3] } else { x = p.v[1], y = p.v[2], z = p.v[3] } end
 	end,
 	pace = function(p)
-		pace = { speed = p.speed, fly = pace.fly, jump_boost = p.jump_boost, levitation = p.levitation, slow_falling = p.slow_falling }
+		pace = { speed = p.speed, fly = pace.fly, jump_boost = p.jump_boost, levitation = p.levitation, slow_falling = p.slow_falling, glider = p.glider, rockets = p.rockets }
 	end,
 	able = function(a)
 		creative, mayFly, flying = a.creative, a.may, a.flying
@@ -512,12 +526,28 @@ local function step(now: number)
 		before = s.position
 		if moves.twice and mayFly and not mount then
 			flying = not flying
+			s = table.clone(s)
+			s.held = true -- that jump was for this, not for spreading wings
 			send("fly", if flying then 1 else 0)
 		end
 		local riding = mount
 		world.bumps = entities:bumps(s.position.y)
-		local after = if riding then rideStep(riding, moves, yaw, pitch) or s else Physics.step(s, { forward = moves.forward, left = moves.left, yaw = yaw, jump = moves.jump, sneak = moves.sneak, sprint = sprint, flying = flying }, world, pace)
+		local after = if riding then rideStep(riding, moves, yaw, pitch) or s else Physics.step(s, { forward = moves.forward, left = moves.left, yaw = yaw, pitch = pitch, jump = moves.jump, sneak = moves.sneak, sprint = sprint, flying = flying }, world, pace)
 		state = after
+		if after.opened then
+			glides += 1
+			send("glide", glides)
+		end
+		if after.gliding then
+			soared += 1
+			local v = after.velocity
+			sounds:gust(math.min((v.x * v.x + v.y * v.y + v.z * v.z) / 4, 1) * math.clamp((soared - 20) / 20, 0, 1))
+		elseif soared > 0 then
+			soared = 0
+			sounds:gust(0)
+		end
+		eyesWere = eyes
+		eyes += ((if riding then Physics.EYE else Physics.eye(after)) - eyes) / 2
 		if flying and after.onGround and not riding then
 			flying = false
 			send("fly", 0)
@@ -539,6 +569,10 @@ local function step(now: number)
 			local hit = target(after, controls.point)
 			if hit then place(after, hit, now) end
 		end
+	end
+	if not s and soared > 0 then
+		soared = 0
+		sounds:gust(0)
 	end
 	hud:step()
 	if #outgoing > 0 then
@@ -602,7 +636,7 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 			end
 			shownYaw = facing
 		end
-		local at = renderer:at(x, y + Physics.EYE, z)
+		local at = renderer:at(x, y + eyesWere + (eyes - eyesWere) * part, z)
 		camera.CFrame = CFrame.new(at) * camera.CFrame.Rotation -- Roblox turned it, we place it
 		camera.Focus = CFrame.new(at)
 		local body = player.Character and player.Character.PrimaryPart

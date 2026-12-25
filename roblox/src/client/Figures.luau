@@ -21,6 +21,7 @@ type Skin = { surface: SurfaceAppearance, image: EditableImage, users: number, u
 type Thing = { part: BasePart, at: CFrame } -- something held, and where it is from the middle of the hand
 export type Body = {
 	parts: { BasePart }, bones: { number }, at: { CFrame }, surfaces: { SurfaceAppearance }, skins: { Skin },
+	wings: { { part: BasePart, side: number, hinge: CFrame, at: CFrame } }, spread: { number }, -- see Mobs.spread
 	rig: Rig, scale: number, backwards: boolean, -- arrows and such turn the other way
 	poses: { CFrame },
 }
@@ -217,7 +218,7 @@ end
 local FEET: Rig = { rest = { CFrame.identity }, turns = { { 0, 0 } }, idle = nil, walk = nil, hit = nil, heads = false, hits = 0.3 }
 
 local function blank(rig: Rig, scale: number): Body
-	return { parts = {}, bones = {}, at = {}, surfaces = {}, skins = {}, rig = rig, scale = scale, backwards = false, poses = table.create(#rig.rest, CFrame.identity) }
+	return { parts = {}, bones = {}, at = {}, surfaces = {}, skins = {}, wings = {}, spread = Mobs.spread(false, false, 0), rig = rig, scale = scale, backwards = false, poses = table.create(#rig.rest, CFrame.identity) }
 end
 
 -- Whatever it takes to make a body, when it's this one's turn. `done` gets nil if it can't be made.
@@ -258,7 +259,13 @@ function Figures.dress(self: Figures, name: string, kind: string, look: any, hel
 				local part = made.part:Clone()
 				if piece.clear then part.Transparency = 0.02 end -- how Roblox is asked for real see-through rather than holes
 				surface.Parent = part
-				add(body, part, piece.bone, body.rig.rest[piece.bone]:Inverse() * CFrame.new(made.middle))
+				local wing = piece.wing
+				if wing then
+					part.Size *= body.scale
+					table.insert(body.wings, { part = part, side = wing[1], hinge = CFrame.new(Vector3.new(wing[2], wing[3], wing[4]) * self.studs * body.scale), at = CFrame.new(made.middle * body.scale) })
+				else
+					add(body, part, piece.bone, body.rig.rest[piece.bone]:Inverse() * CFrame.new(made.middle))
+				end
 			end
 			local w = look.w or {}
 			if model.h and w.main_hand then hold(self, body, model.h, w.main_hand[1], held[w.main_hand[2]], false, breathe) end
@@ -292,6 +299,8 @@ function Figures.drop(_: Figures, body: Body)
 	table.clear(body.skins)
 	for _, p in body.parts do p:Destroy() end
 	table.clear(body.parts)
+	for _, w in body.wings do w.part:Destroy() end
+	table.clear(body.wings)
 end
 
 local function sample(frames: { CFrame }, at: number): CFrame -- `at` in frames, round and round
@@ -321,11 +330,16 @@ function Figures.pose(_: Figures, body: Body, pose: Pose)
 end
 
 -- Adds where each part goes to a list for WorldRoot:BulkMoveTo
-function Figures.place(_: Figures, body: Body, root: CFrame, parts: { BasePart }, places: { CFrame })
+function Figures.place(self: Figures, body: Body, root: CFrame, parts: { BasePart }, places: { CFrame })
 	local bones, at, poses = body.bones, body.at, body.poses
 	for i, part in body.parts do
 		table.insert(parts, part)
 		table.insert(places, root * poses[bones[i]] * at[i])
+	end
+	local s = body.spread
+	for _, w in body.wings do
+		table.insert(parts, w.part)
+		table.insert(places, root * w.hinge * CFrame.new(0, -s[4] * self.studs * body.scale, 0) * CFrame.Angles(0, 0, w.side * s[3]) * CFrame.Angles(0, -w.side * s[2], 0) * CFrame.Angles(-s[1], 0, 0) * w.at)
 	end
 end
 

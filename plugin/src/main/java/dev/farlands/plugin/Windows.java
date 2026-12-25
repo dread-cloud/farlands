@@ -433,6 +433,21 @@ final class Windows {
         return main != null && blocks.item(main.getId()).equals(item) || other != null && blocks.item(other.getId()).equals(item);
     }
 
+    /** Whether something they wear lets them glide, and isn't about to break. */
+    synchronized boolean glides() {
+        for (int slot = 36; slot < 40; slot++) {
+            ItemStack i = mine[slot];
+            if (i == null) continue;
+            DataComponents own = i.getDataComponentsPatch();
+            if (!(own != null && own.contains(DataComponentTypes.GLIDER) ? own.get(DataComponentTypes.GLIDER) != null : blocks.glides(i.getId()))) continue;
+            if (own == null || own.get(DataComponentTypes.UNBREAKABLE) != null) return true;
+            Integer damage = own.get(DataComponentTypes.DAMAGE), most = own.get(DataComponentTypes.MAX_DAMAGE);
+            int lasts = most != null ? most : blocks.lasts(i.getId());
+            if (lasts <= 0 || damage == null || damage < lasts - 1) return true;
+        }
+        return false;
+    }
+
     private static ItemStack some(ItemStack i) {
         return i == null || i.getAmount() <= 0 || i.getId() == 0 ? null : i;
     }

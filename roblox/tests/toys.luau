@@ -19,7 +19,7 @@ local function still(x: number, y: number, z: number, n: number): { number }
 end
 local swinging = { 0, 700, 0, 2000, 0, 0, 3464, 0, 700, 0, 0, 0, 0, 4000, 0, 700, 0, -2000, 0, 0, 3464, 0, 700, 0, 0, 0, 0, 4000 }
 local beast = { r = 1, s = { { 1, 1, { "entity/toy/{1:plain}", "entity/toy/collar|c" }, 0 }, { 2, 2, { "entity/toy/{1:plain}" }, 0 }, { 3, 3, { "entity/toy/{1:plain}" }, 0 } } }
-local person = { r = 1, s = beast.s, h = { 3, 300, 700, 0, 0, 0, 0, 4000 }, o = { 3, -300, 700, 0, 0, 0, 0, 4000 }, w = { helmet = { { 2, 2 } }, chestplate = { { 1, 1 } }, leggings = { { 3, 3 } }, boots = { { 3, 3 } } } }
+local person = { r = 1, s = beast.s, h = { 3, 300, 700, 0, 0, 0, 0, 4000 }, o = { 3, -300, 700, 0, 0, 0, 0, 4000 }, w = { helmet = { { 2, 2 } }, chestplate = { { 1, 1 } }, leggings = { { 3, 3 } }, boots = { { 3, 3 } } }, e = { { 4, -1, 300, 1400, 120 }, { 4, 1, -300, 1400, 120 } } }
 local mobs = {
 	kinds = {
 		cow = beast, cow_baby = { r = 1, s = { beast.s[3] } }, sheep = { r = 1, s = { { 1, 1, { "entity/toy/wool|c0|z" }, 0 }, { 2, 2, { "entity/toy/plain" }, 0 } } },
@@ -29,7 +29,7 @@ local mobs = {
 		{ b = { { 0, 700, 0, 0, 0 }, { 0, 1400, 0, -100, -100 }, { 0, 700, 0, 0, 0 } }, i = 0, w = { 9400, 4, { ["3"] = swinging } }, a = { 6000, 4, { ["3"] = swinging } } },
 		{ b = { { 0, 700, 0, 0, 0 }, { 0, 1400, 0, 0, 0 }, { 0, 700, 0, 0, 0 } }, i = { 40000, 2, { ["1"] = still(0, 700, 0, 2) } }, w = 0, a = 0 },
 	},
-	shapes = { { cube(0, 700, 0, 600, 700) }, { cube(0, 1400, 0, 400, 400) }, { cube(0, 0, 0, 200, 700) } },
+	shapes = { { cube(0, 700, 0, 600, 700) }, { cube(0, 1400, 0, 400, 400) }, { cube(0, 0, 0, 200, 700) }, { cube(0, -1000, 0, 200, 1000) } },
 }
 local LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local function base64(bytes: { number }): string
@@ -48,5 +48,6 @@ for name, c in { plain = { 200, 150, 100 }, steve = { 60, 120, 200 }, snow = { 2
 	textures["entity/toy/" .. name] = { 2, 2, 0, 1, base64({ c[1], c[2], c[3], 255, 0, 0 }) }
 end
 textures["entity/equipment/humanoid/iron"] = { 2, 2, 0, 1, base64({ 220, 220, 220, 255, 0, 0 }) }
+textures["entity/equipment/wings/elytra"] = { 2, 2, 0, 1, base64({ 90, 90, 110, 255, 0, 0 }) }
 textures["item/stick"] = { 2, 2, 1, 2, base64({ 120, 80, 40, 255, 0, 0, 0, 0, 0x01, 0x10 }) } -- two pixels of it, crosswise
 return { mobs = mobs, textures = textures, items = { iron_sword = { l = { "item/stick" }, t = {}, h = { 0, -90, 55, 0, 4, 0.5, 0.85 } }, bread = { l = { "item/stick" }, t = {} } }, blocks = {}, models = {} }

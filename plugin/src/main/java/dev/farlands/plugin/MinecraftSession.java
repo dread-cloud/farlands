@@ -40,6 +40,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.Effect;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.Attribute;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.AttributeType;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.EntityMetadata;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.HandPreference;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
@@ -92,6 +93,8 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private double speed = USUAL_SPEED;
     private final Map<Effect, Integer> effects = new ConcurrentHashMap<>(); // and how strong, from 1
     private volatile boolean paced; // either changed
+    private boolean winged; // wears something to glide with; only used by tick()
+    private int pulled; // by how many rockets
     private volatile String bar; // the line above the quick bar, if it's new
     private long barAt;
     private String subtitle = "";
@@ -119,6 +122,10 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private Vector3i digging;
     private Direction digFace;
     private int digTicks = -1; // -1: not known yet
+
+    private boolean gliding; // as the server last said
+    private int glides; // which time it is; the game counts them
+    private int asked; // for how many more ticks the server may think about their wish to glide
 
     private String rides = "{}"; // what the game was last told about it
     private volatile String world = "";
@@ -172,6 +179,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             if (!inWorld || !loaded || closed) return;
             long moves = inputs.stream().filter(i -> moves(i)).count();
             int steps = moves > BACKLOG ? 2 : 1;
+            if (asked > 0 && --asked == 0 && !gliding) glide(false); // it said no, or a plugin did
             for (int i = 0; i < steps; i++) {
                 while (!inputs.isEmpty()) {
                     if (play(inputs.removeFirst())) break;
@@ -188,14 +196,20 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         riding(); // they may have put the stick away
         windows.flush();
         showBar();
-        if (!paced) return;
+        boolean wings = windows.glides();
+        int rockets = creatures.rockets();
+        if (!paced && wings == winged && rockets == pulled) return;
         paced = false;
+        winged = wings;
+        pulled = rockets;
         JsonObject e = new JsonObject();
         e.addProperty("speed", Math.round(speed * 1e5) / 1e5);
         for (var effect : List.of(Effect.JUMP_BOOST, Effect.LEVITATION, Effect.SLOW_FALLING)) {
             Integer power = effects.get(effect);
             if (power != null) e.addProperty(effect.name().toLowerCase(Locale.ROOT), power);
         }
+        if (wings) e.addProperty("glider", 1);
+        if (rockets > 0) e.addProperty("rockets", rockets);
         host.tell(id, "pace", e, true);
     }
 
@@ -288,6 +302,11 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             case "press", "quick", "carry", "throw", "make", "close", "pick", "power", "name", "page" -> windows.play(in);
             case "create" -> windows.create(in.get(1).getAsInt(), in.get(2).getAsInt(), in.get(3).getAsInt());
             case "copy" -> send(new ServerboundPickItemFromBlockPacket(block(in), false));
+            case "glide" -> {
+                glides = in.get(1).getAsInt();
+                asked = 5;
+                send(new ServerboundPlayerCommandPacket(entityId, PlayerState.START_ELYTRA_FLYING));
+            }
             case "fly" -> send(new ServerboundPlayerAbilitiesPacket(in.get(1).getAsInt() == 1));
             case "command" -> command(in.get(1).getAsString());
             case "phrase" -> {
@@ -407,6 +426,9 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 e.addProperty("speed", p.getFlySpeed());
                 host.tell(id, "able", e, true);
             }
+            case ClientboundSetEntityDataPacket p -> {
+                if (p.getEntityId() == entityId) own(p);
+            }
             case ClientboundUpdateAttributesPacket p -> {
                 if (p.getEntityId() != entityId) return;
                 for (Attribute a : p.getAttributes()) if (Creatures.is(a, AttributeType.Builtin.MOVEMENT_SPEED)) speed = Creatures.value(a, SPRINTING);
@@ -475,6 +497,28 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         rides = now;
         if (on != null) e.add("at", at(on.at()));
         host.tell(id, "ride", e, true);
+    }
+
+    /** Whether they glide is up to the game, unless the server sees it differently. */
+    private void glide(boolean on) {
+        JsonObject e = new JsonObject();
+        e.addProperty("n", glides);
+        if (on) e.addProperty("on", 1);
+        host.tell(id, "glide", e, true);
+    }
+
+    /** What the server says about the player themselves. */
+    private void own(ClientboundSetEntityDataPacket p) {
+        for (EntityMetadata<?, ?> m : p.getMetadata()) {
+            if (m.getId() != plugin.blocks().flags || !(m.getValue() instanceof Byte b)) continue;
+            synchronized (inputs) {
+                boolean now = (b & 0x80) != 0;
+                if (asked > 0) { // until it has made up its mind, this can be from before
+                    if (now) asked = 0;
+                } else if (now != gliding) glide(now);
+                gliding = now;
+            }
+        }
     }
 
     private static JsonArray at(Host.Spot s) {
@@ -625,6 +669,8 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             waiting = true;
             inWorld = true;
             pressed = 0;
+            gliding = false;
+            asked = 0;
         }
         JsonObject e = new JsonObject();
         e.addProperty("w", world);

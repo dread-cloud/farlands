@@ -120,6 +120,7 @@ class Builder:
         wanted = {t.split("|")[0] for kind in found["kinds"].values() for part in kind["s"] for t in part[2]}
         wanted |= {"entity/equipment/%s/{1}" % d for d in ("humanoid", "humanoid_baby", "humanoid_leggings", "horse_body", "llama_body", "nautilus_body", "wolf_body")}
         wanted.add("entity/equipment/{1}_saddle/saddle")
+        wanted.add("entity/equipment/wings/elytra")
         shapes = [re.compile("textures/(" + "".join(".*" if p.startswith("{") else re.escape(p) for p in re.split(r"(\{[^}]*\})", w)) + r")\.png$") for w in wanted]
         for file in sorted(self.files):
             for s in shapes:

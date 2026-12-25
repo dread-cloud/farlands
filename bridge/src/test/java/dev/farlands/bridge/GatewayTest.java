@@ -100,13 +100,13 @@ class GatewayTest {
     @Test
     void textsAreChecked() throws Exception {
         sync(1, 0, "[" + player(1, "[]") + "]");
-        sync(2, 0, "[" + player(1, "[[\"command\",\"home base\"],[\"chat\",\"hello there\"],[\"name\",4,\"B\u00fcchse\"],[\"fly\",1],[\"phrase\",3],[\"pick\",4,2,1],[\"power\",4,2,6],[\"create\",5,900,64],[\"page\",4,1],[\"copy\",-5,64,9],[\"ride\",1.5,64,2,90,45,-10,273],[\"leap\",100],[\"inside\"]]") + "]");
-        assertEquals(13, log.size() - 1);
+        sync(2, 0, "[" + player(1, "[[\"command\",\"home base\"],[\"chat\",\"hello there\"],[\"name\",4,\"B\u00fcchse\"],[\"fly\",1],[\"phrase\",3],[\"pick\",4,2,1],[\"power\",4,2,6],[\"create\",5,900,64],[\"page\",4,1],[\"copy\",-5,64,9],[\"ride\",1.5,64,2,90,45,-10,273],[\"leap\",100],[\"inside\"],[\"glide\",3]]") + "]");
+        assertEquals(14, log.size() - 1);
         int batch = 3;
         for (String bad : new String[]{"[\"command\",\"a\\nb\"]", "[\"command\",\"\u00a74red\"]", "[\"command\",\"" + "a".repeat(257) + "\"]", "[\"command\",5]", "[\"chat\",5]", "[\"chat\",\"a\\nb\"]", "[\"chat\",\"" + "a".repeat(257) + "\"]", "[\"command\"]", "[\"command\",\"a\",\"b\"]",
                 "[\"name\",4,\"" + "a".repeat(51) + "\"]", "[\"name\",\"x\",\"y\"]", "[\"fly\",\"1\"]", "[\"create\",5,900,1e9]", "[\"slot\",\"3\"]", "[\"ride\",1,2,3,4,5,6]", "[\"leap\",101]", "[\"leap\",-1]", "[\"inside\",1]"}) {
             sync(batch++, 0, "[" + player(1, "[" + bad + "]") + "]");
-            assertEquals(14, log.size(), bad);
+            assertEquals(15, log.size(), bad);
         }
     }
 

@@ -10,7 +10,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
@@ -94,6 +97,8 @@ final class Creatures {
     private final Runnable riding;
     /** Told when the server puts what they steer somewhere else. */
     private final Consumer<Host.Spot> corrected;
+    /** The rockets that pull them along. */
+    private final Set<Integer> rockets = ConcurrentHashMap.newKeySet();
     /** What they're on, or null. Read from other threads too. */
     volatile Mount mount;
     private int me;
@@ -111,7 +116,13 @@ final class Creatures {
         this.world = world;
         this.me = me;
         seen.clear();
+        rockets.clear();
         mount = null;
+    }
+
+    /** How many rockets pull them along right now. */
+    int rockets() {
+        return rockets.size();
     }
 
     /** Where one of them is, or null. */
@@ -176,6 +187,7 @@ final class Creatures {
                         riding.run();
                     }
                     seen.remove(e);
+                    rockets.remove(e);
                     host.despawn(id, e);
                 }
             }
@@ -186,8 +198,14 @@ final class Creatures {
             }
             case ClientboundSetEntityDataPacket p -> {
                 Seen s = seen.get(p.getEntityId());
-                if (s == null) return true;
-                for (EntityMetadata<?, ?> m : p.getMetadata()) data(s, m.getId(), m.getValue());
+                if (s == null) return false; // their own
+                for (EntityMetadata<?, ?> m : p.getMetadata()) {
+                    data(s, m.getId(), m.getValue());
+                    if (m.getId() == blocks.rocketPulls && s.type.equals("firework_rocket") && m.getValue() instanceof OptionalInt who) {
+                        flag(s.look, "h", who.isPresent()); // then Minecraft doesn't show it
+                        if (who.isPresent() && who.getAsInt() == me) rockets.add(p.getEntityId());
+                    }
+                }
                 size(s);
                 host.look(id, p.getEntityId(), s.look);
                 if (s.riders.length > 0) carry(p.getEntityId(), s);
@@ -295,8 +313,9 @@ final class Creatures {
             int look = switch (p) {
                 case SNEAKING -> 1;
                 case SLEEPING -> 2;
-                case SWIMMING, FALL_FLYING, SPIN_ATTACK -> 3;
+                case SWIMMING, SPIN_ATTACK -> 3;
                 case SITTING -> 4;
+                case FALL_FLYING -> 5;
                 default -> 0;
             };
             if (look == 0) s.look.remove("p");

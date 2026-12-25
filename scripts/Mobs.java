@@ -24,7 +24,8 @@ import java.lang.Math;
  *
  * "kinds" are the models, by name; _baby, :which kind, and !sit, !sneak or !mad (attacking) come after it. Of each: r its
  * rig, f 1 if it turns the other way, s its pieces [shape, bone, textures over each other, 1 if see-through], h and o
- * where its hands are [bone, position, turn], w the same as s for what it can wear. A texture is name|dye|z: {1} in its name is the
+ * where its hands are [bone, position, turn], w the same as s for what it can wear, e its wings if it can have them
+ * [shape around its hinge, 1 left or -1 right, where the hinge is]. A texture is name|dye|z: {1} in its name is the
  * first word of which kind it is (look.k in docs/protocol.md), a dye is a colour, c its own, c0 its own or white, c1 its own
  * unless white, k3 the third word; z is hidden when shorn. "rigs": b the bones [position, how far each turns with the
  * head sideways and up, in 1/100], and i idle, w walking, a hitting: 0 or [how long, how many moments, {bone: position
@@ -408,6 +409,24 @@ public class Mobs {
                 worn.append("]");
             }
             if (!worn.isEmpty()) more.append(",\"w\":{").append(worn).append("}");
+            if (worn.indexOf("\"chestplate\"") >= 0) { // then they can have wings, which open and close around where they're attached
+                StringBuilder wings = new StringBuilder();
+                Matrix4f back = new Matrix4f(root).translate(0, 0, 0.125f);
+                ModelPart pair = null;
+                for (var l : layers.keySet()) if (l.toString().equals("minecraft:elytra" + (s.key.contains("_baby") ? "_baby" : "") + "#main")) pair = models.bakeLayer(l);
+                try {
+                    walk(pair, "", new PoseStack(), a -> {
+                        if (!((String) a[0]).endsWith("_wing")) return;
+                        Matrix4f at = new Matrix4f(back).mul((Matrix4f) a[1]), shut = new Matrix4f(back).scale(((Matrix4f) a[1]).getScale(new Vector3f())).setTranslation(0, 0, 0);
+                        Vector3f hinge = at.getTranslation(new Vector3f());
+                        var sides = new ArrayList<String>();
+                        for (ModelPart.Cube c : (List<ModelPart.Cube>) a[2]) { String b = box(c, shut); if (b != null) sides.add(b); }
+                        wings.append(wings.isEmpty() ? "" : ",").append("[").append(number(SHAPES, "[" + String.join(",", sides) + "]")).append(",").append(((String) a[0]).endsWith("left_wing") ? 1 : -1)
+                                .append(",").append(r(hinge.x, 1000)).append(",").append(r(hinge.y, 1000)).append(",").append(r(hinge.z, 1000)).append("]");
+                    });
+                } catch (Exception e) { throw new RuntimeException(e); }
+                more.append(",\"e\":[").append(wings).append("]");
+            }
         }
         var extras = new ArrayList<Object[]>(); // {bone, box, texture}
         for (Object[] d : ON_TOP.getOrDefault(s.key, List.of())) {

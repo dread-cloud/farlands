@@ -1,23 +1,31 @@
 --!strict
 --!native
--- Minecraft's walking, jumping, stepping, swimming, climbing and flying, one 1/20 s tick at a time, so the server agrees
+-- Minecraft's walking, jumping, stepping, swimming, climbing, flying and gliding, one 1/20 s tick at a time, so the server agrees
 -- with where Roblox says the player is. Adapted from Mineblox's Prediction.luau (MIT, see NOTICE.md).
 -- Plain Luau, no Roblox calls. Yaw is Minecraft's, in degrees: 0 faces +z, 90 faces -x.
 local World = require("./World")
 
 export type Vec = { x: number, y: number, z: number }
-export type State = { position: Vec, velocity: Vec, onGround: boolean, jumpDelay: number, blocked: boolean, fluid: string? }
-export type Input = { forward: number, left: number, yaw: number, jump: boolean, sneak: boolean, sprint: boolean, flying: boolean? }
+export type State = {
+	position: Vec, velocity: Vec, onGround: boolean, jumpDelay: number, blocked: boolean, fluid: string?,
+	tall: number, -- 1.8, 1.5 when sneaking, 0.6 when gliding or crawling
+	gliding: boolean, opened: boolean?, -- with an elytra; and whether they spread its wings this tick
+	held: boolean?, -- the jump button was down
+}
+export type Input = { forward: number, left: number, yaw: number, pitch: number?, jump: boolean, sneak: boolean, sprint: boolean, flying: boolean? }
 -- What the server says about this player: how fast they walk and fly, and the strength of effects on them, from 1
-export type Pace = { speed: number, fly: number, jump_boost: number?, levitation: number?, slow_falling: number? }
+export type Pace = { speed: number, fly: number, jump_boost: number?, levitation: number?, slow_falling: number?, glider: number?, rockets: number? } -- wears something to glide with; how many rockets pull them
 
 local Physics = {}
 Physics.WIDTH = 0.6
 Physics.HEIGHT = 1.8
 Physics.EYE = 1.62
+local LOW, FLAT = 1.5, 0.6 -- sneaking, and gliding or crawling
 Physics.USUAL = { speed = 0.1, fly = 0.05 } :: Pace
 local STEP = 0.6
 local CLIMB: { [string]: boolean } = { ladder = true, vine = true, scaffolding = true, weeping_vines = true, weeping_vines_plant = true, twisting_vines = true, twisting_vines_plant = true, cave_vines = true, cave_vines_plant = true }
+-- What stops someone who glides; they fly right through other things that can be climbed
+local STOPS: { [string]: boolean } = { ladder = true, scaffolding = true }
 local STICKY: { [string]: boolean } = { soul_sand = true, honey_block = true }
 Physics.STICKY = STICKY
 local HALF = Physics.WIDTH / 2
@@ -66,8 +74,45 @@ function Physics.advance(p: Vec, v: Vec, boxes: { { number } }, half: number, ta
 	return at, moved, landed
 end
 
-function Physics.start(position: Vec): State
-	return { position = table.clone(position), velocity = { x = 0, y = 0, z = 0 }, onGround = false, jumpDelay = 0, blocked = false }
+-- Standing still somewhere. Being put somewhere else doesn't fold someone's wings: `before` is how they were.
+function Physics.start(position: Vec, before: State?): State
+	return {
+		position = table.clone(position), velocity = { x = 0, y = 0, z = 0 }, onGround = false, jumpDelay = 0, blocked = false,
+		tall = if before then before.tall else Physics.HEIGHT, gliding = before ~= nil and before.gliding, held = before ~= nil and before.held,
+	}
+end
+
+-- How high their eyes are above their feet
+function Physics.eye(state: State): number
+	return if state.tall == FLAT then 0.4 elseif state.tall == LOW then 1.27 else Physics.EYE
+end
+
+-- Where an elytra takes them next. Looking down trades height for speed, looking up speed for height.
+local function glide(v: Vec, yaw: number, pitch: number, gravity: number)
+	local lean, flat = math.rad(pitch), math.cos(math.rad(pitch))
+	local lift = flat * flat
+	local x, z = -math.sin(yaw), math.cos(yaw)
+	local speed = math.sqrt(v.x * v.x + v.z * v.z)
+	v.y += gravity * (0.75 * lift - 1)
+	if flat > 1e-6 then
+		if v.y < 0 then
+			local gain = v.y * -0.1 * lift
+			v.x += x * gain
+			v.y += gain
+			v.z += z * gain
+		end
+		if lean < 0 then
+			local gain = speed * -math.sin(lean) * 0.04
+			v.x -= x * gain
+			v.y += gain * 3.2
+			v.z -= z * gain
+		end
+		v.x += (x * speed - v.x) * 0.1
+		v.z += (z * speed - v.z) * 0.1
+	end
+	v.x *= 0.99
+	v.y *= 0.98
+	v.z *= 0.99
 end
 
 function Physics.step(state: State, input: Input, world: World.World, given: Pace?): State
@@ -81,8 +126,29 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 	local ground = state.onGround
 	local fluid = if flying then nil else world:look(world:get(bx, math.floor(p.y + 0.4), bz) or 0).fluid
 	local inside = world:look(world:get(bx, math.floor(p.y), bz) or 0).name
-	local climbing = not flying and not fluid and CLIMB[inside] == true
-	local sneak = input.sneak and not flying
+	local yaw = math.rad(input.yaw)
+	local pitch = input.pitch or 0
+
+	-- Jumping in the air spreads the wings
+	local gliding, opened = state.gliding, false
+	local may = pace.glider ~= nil and not flying and not pace.levitation
+	if input.jump and not state.held and not gliding and may and not ground and not fluid and not CLIMB[inside] then
+		gliding, opened = true, true
+	end
+	if gliding and STOPS[inside] and not fluid then gliding = false end
+	local soaring = gliding and not fluid
+	if gliding then
+		local x, y, z = -math.sin(yaw) * math.cos(math.rad(pitch)), -math.sin(math.rad(pitch)), math.cos(yaw) * math.cos(math.rad(pitch))
+		for _ = 1, pace.rockets or 0 do
+			v.x += x * 0.1 + (x * 1.5 - v.x) * 0.5
+			v.y += y * 0.1 + (y * 1.5 - v.y) * 0.5
+			v.z += z * 0.1 + (z * 1.5 - v.z) * 0.5
+		end
+	end
+
+	local tall = state.tall
+	local climbing = not flying and not fluid and not soaring and CLIMB[inside] == true
+	local sneak = input.sneak and not flying and not soaring
 	local forward, left = input.forward, input.left
 	local length = math.sqrt(forward * forward + left * left)
 	if length > 1 then
@@ -91,7 +157,7 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 	end
 	forward *= 0.98
 	left *= 0.98
-	if sneak then
+	if sneak or (tall < Physics.HEIGHT and not gliding and not flying and not fluid) then -- or there's no room to stand up
 		forward *= 0.3
 		left *= 0.3
 	end
@@ -108,12 +174,13 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 	for _, axis in { "x", "y", "z" } do
 		if math.abs((v :: any)[axis]) < 0.003 then (v :: any)[axis] = 0 end
 	end
-	local yaw = math.rad(input.yaw)
 	local sin, cos = math.sin(yaw), math.cos(yaw)
 	local jumpDelay = math.max(0, state.jumpDelay - 1)
 	if flying then
 		v.y += ((if input.jump then 1 else 0) - (if input.sneak then 1 else 0)) * pace.fly * 3
 	elseif not input.jump then
+		jumpDelay = 0
+	elseif soaring then
 		jumpDelay = 0
 	elseif fluid then
 		v.y += 0.04
@@ -125,8 +192,12 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 			v.z += cos * 0.2
 		end
 	end
-	v.x += (left * cos - forward * sin) * push
-	v.z += (forward * cos + left * sin) * push
+	if soaring then
+		glide(v, yaw, pitch, if pace.slow_falling and v.y <= 0 then 0.01 else 0.08)
+	else
+		v.x += (left * cos - forward * sin) * push
+		v.z += (forward * cos + left * sin) * push
+	end
 
 	if climbing then
 		v.x, v.z = math.clamp(v.x, -0.15, 0.15), math.clamp(v.z, -0.15, 0.15)
@@ -138,12 +209,12 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 
 	local boxes = world:solids(
 		p.x - HALF + math.min(0, v.x) - 0.1, p.y + math.min(0, v.y) - STEP, p.z - HALF + math.min(0, v.z) - 0.1,
-		p.x + HALF + math.max(0, v.x) + 0.1, p.y + Physics.HEIGHT + math.max(STEP, v.y), p.z + HALF + math.max(0, v.z) + 0.1)
+		p.x + HALF + math.max(0, v.x) + 0.1, p.y + math.max(tall, Physics.HEIGHT) + math.max(STEP, v.y), p.z + HALF + math.max(0, v.z) + 0.1)
 
 	-- Sneaking never walks off an edge.
 	if sneak and ground and v.y <= 0 then
 		local function overEdge(dx: number, dz: number): boolean
-			local _, m = slide({ x = p.x + dx, y = p.y, z = p.z + dz }, 0, -STEP, 0, boxes, HALF, Physics.HEIGHT)
+			local _, m = slide({ x = p.x + dx, y = p.y, z = p.z + dz }, 0, -STEP, 0, boxes, HALF, tall)
 			return m[2] == -STEP
 		end
 		local function shrink(n: number): number
@@ -157,13 +228,13 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 		end
 	end
 
-	local at, moved, hitGround = Physics.advance(p, v, boxes, HALF, Physics.HEIGHT, STEP, ground)
+	local at, moved, hitGround = Physics.advance(p, v, boxes, HALF, tall, STEP, ground)
 	local blocked = moved[1] ~= v.x or moved[3] ~= v.z
 	if moved[1] ~= v.x then v.x = 0 end
 	if moved[3] ~= v.z then v.z = 0 end
 	if moved[2] ~= v.y then v.y = 0 end
 
-	if hitGround and STICKY[below] then
+	if hitGround and STICKY[below] and not soaring then
 		v.x *= 0.4
 		v.z *= 0.4
 	end
@@ -174,6 +245,8 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 		v.x *= 0.91
 		v.z *= 0.91
 		v.y = rising * 0.6
+	elseif soaring then
+		-- its own drag has been
 	elseif fluid then
 		local slow = if fluid == "water" then 0.8 else 0.5
 		v.x *= slow
@@ -191,7 +264,21 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 		end
 		v.y *= 0.98
 	end
-	return { position = at, velocity = v, onGround = hitGround, jumpDelay = jumpDelay, blocked = blocked, fluid = fluid }
+
+	if gliding and (hitGround or not may) then gliding = false end
+	-- As tall as they want to be, if there's room
+	local want = if gliding then FLAT elseif sneak then LOW else Physics.HEIGHT
+	if want ~= tall or want ~= FLAT then
+		local function fits(height: number): boolean
+			local body = { at.x - HALF, at.y, at.z - HALF, at.x + HALF, at.y + height, at.z + HALF }
+			for _, b in world:solids(body[1], body[2], body[3], body[4], body[5], body[6]) do
+				if body[1] < b[4] - 1e-7 and body[4] > b[1] + 1e-7 and body[2] < b[5] - 1e-7 and body[5] > b[2] + 1e-7 and body[3] < b[6] - 1e-7 and body[6] > b[3] + 1e-7 then return false end
+			end
+			return true
+		end
+		tall = if fits(want) then want elseif want > LOW and fits(LOW) then LOW elseif fits(FLAT) then FLAT else tall
+	end
+	return { position = at, velocity = v, onGround = hitGround, jumpDelay = jumpDelay, blocked = blocked, fluid = fluid, tall = tall, gliding = gliding, opened = opened or nil, held = input.jump }
 end
 
 return Physics

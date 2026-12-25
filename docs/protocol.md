@@ -30,6 +30,7 @@
 | `["ride",x,y,z,facing,yaw,pitch,flags]` | Instead of `move` while on something. Where it is and faces, and where the player looks. Flags: 1 it's on the ground, 256 the player steers it, and what they press: 2 sneak (gets off), 4 sprint, 8 jump, 16 forward, 32 back, 64 left, 128 right. If they don't steer, x, y, z are the player's own |
 | `["leap",power]` | Let go of the jump button on a horse, camel or nautilus, 0 to 100 |
 | `["inside"]` | Open the bags of what they ride |
+| `["glide",n]` | Spread an elytra. `n` counts how often they did |
 | `["use",x,y,z,face,cx,cy,cz]` | Right-click a block; `cx,cy,cz` (0 to 1) is where on it |
 | `["dig",x,y,z,face]`, `["undig"]` | Start and stop breaking. The plugin finishes it when the time is up |
 | `["slot",n]` | Hotbar slot, 0 to 8 |
@@ -76,7 +77,7 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
 | `spawn` `w,e,k,n?,u?,wide,tall,at` | Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch; the yaw is its head's, if it has one. `u`: the Roblox user, if it's one |
-| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims or glides 4 sits, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
+| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims 4 sits 5 glides, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
 | `act` `e,a` | It swung its arm (1), got hurt (2) or died (3) |
 | `sound` `w,n,at,v,r` | Minecraft's name for a sound, where, how loud, how high |
 | `move` `e,at` and `despawn` `e` | |
@@ -96,7 +97,8 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `known` `p,add,remove,all?` | Recipes the player has learnt and forgotten, by id |
 | `note` `p,text` | Something to tell the player |
 | `able` `p,creative,may,flying,speed` | Whether they're in creative mode, may fly, are flying, and how fast |
-| `pace` `p,speed,jump_boost?,levitation?,slow_falling?` | How fast they walk (0.1 is usual), and effects that change how they move, from 1 |
+| `pace` `p,speed,jump_boost?,levitation?,slow_falling?,glider?,rockets?` | How fast they walk (0.1 is usual), effects that change how they move, from 1, whether they wear something to glide with, and how many rockets pull them |
+| `glide` `p,n,on?` | Whether they glide, when the server sees it differently. Without `on` they don't, unless they've spread their wings again since time `n` |
 | `xp` `p,level,part` | |
 | `stock` `i,s` | Every item for creative players, in parts: `[number,name,block]`, and `states` that weren't sent before |
 | `phrases` `list,typed` | `typed`: whether the chat bridge is on |

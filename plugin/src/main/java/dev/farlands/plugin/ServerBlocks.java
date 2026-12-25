@@ -35,6 +35,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final boolean[] hides;
     private final boolean[] held;
     private final int[] lasts;
+    private final boolean[] glides;
     private final int[] most;
     private final Map<String, float[]> sizes = new HashMap<>();
     private final Map<String, Integer> babies = new HashMap<>();
@@ -42,7 +43,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final Map<String, float[][]> seats = new HashMap<>();
     private final Map<String, float[]> sits = new HashMap<>();
     final Kinds kinds = new Kinds();
-    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill; // see data()
+    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill, rocketPulls; // see data()
     private static final Pattern NOT_STOCK = Pattern.compile("air|.*command_block.*|structure_(block|void)|jigsaw|barrier|light|debug_stick|test_.*|knowledge_book|spawner|trial_spawner|vault|petrified_oak_slab");
 
     ServerBlocks() throws ReflectiveOperationException {
@@ -102,6 +103,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         itemBlocks = new int[items.length];
         held = new boolean[items.length];
         lasts = new int[items.length];
+        glides = new boolean[items.length];
         most = new int[items.length];
         Method blockOf = block.getMethod("byItem", Class.forName("net.minecraft.world.item.Item"));
         Method usual = block.getMethod("defaultBlockState");
@@ -113,6 +115,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
             Material material = Material.matchMaterial(items[i]);
             held[i] = material != null && material.isEdible() || HELD.contains(items[i]) || items[i].endsWith("spear");
             lasts[i] = material == null ? 0 : material.getMaxDurability();
+            glides[i] = material != null && material.isItem() && material.hasDefaultData(io.papermc.paper.datacomponent.DataComponentTypes.GLIDER);
             most[i] = material == null ? 64 : material.getMaxStackSize();
         }
 
@@ -150,6 +153,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         striderCold = data(mobs + "monster.Strider", "DATA_SUFFOCATING");
         camelPose = data(mobs + "animal.camel.Camel", "LAST_POSE_CHANGE_TICK");
         ghastStill = data(mobs + "animal.happyghast.HappyGhast", "STAYS_STILL");
+        rocketPulls = data(mobs + "projectile.FireworkRocketEntity", "DATA_ATTACHED_TO_TARGET");
         int young = data(mobs + "AgeableMob", "DATA_BABY_ID"), zombie = data(mobs + "monster.zombie.Zombie", "DATA_BABY_ID"),
                 piglin = data(mobs + "monster.piglin.Piglin", "DATA_BABY_ID"), zoglin = data(mobs + "monster.Zoglin", "DATA_BABY_ID");
         for (EntityType type : EntityType.values()) {
@@ -247,6 +251,11 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     /** Whether the item is used by holding the button down: eating, drawing a bow, blocking. */
     boolean held(int item) {
         return item >= 0 && item < held.length && held[item];
+    }
+
+    /** Whether it's for gliding, unless this one was made different. */
+    boolean glides(int item) {
+        return item >= 0 && item < glides.length && glides[item];
     }
 
     /** How many uses a new one has, or 0 if it doesn't wear out. */

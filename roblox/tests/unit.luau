@@ -172,6 +172,59 @@ check("slow falling", go(dropped, {}, 40, { speed = 0.1, fly = 0.05, slow_fallin
 air:set(2, 1, 5, 8)
 check("a cobweb holds", (go(Physics.start({ x = 2.5, y = 1, z = 5.5 }), { forward = 1 }, 20).position.z - 5.5) < 0.6)
 
+-- Gliding. The places are worked out separately from Minecraft's formulas
+do
+	local WINGS = { speed = 0.1, fly = 0.05, glider = 1 }
+	local PULLED = { speed = 0.1, fly = 0.05, glider = 1, rockets = 1 }
+	local high = Physics.start({ x = 2.5, y = 200, z = 2.5 })
+	local air = World.new()
+	air:addLooks(LOOKS)
+	for x = -2, 4 do for z = -2, 20 do air:addChunk(x, z, { FLOOR }) end end
+	local function fly(from: any, change: any, ticks: number, pace: any?): any
+		for _ = 1, ticks do from = Physics.step(from, input(change), air, pace or WINGS) end
+		return from
+	end
+	local off = fly(high, { jump = true }, 1)
+	check("jumping in the air spreads the wings", off.gliding and off.opened and off.tall == 0.6 and near(Physics.eye(off), 0.4))
+	check("once", not fly(off, { jump = true }, 1).opened)
+	check("not without an elytra", not fly(high, { jump = true }, 1, PACE).gliding)
+	check("not while levitating", not fly(high, { jump = true }, 1, { speed = 0.1, fly = 0.05, glider = 1, levitation = 1 }).gliding)
+	check("not while still holding the button from before", not fly(fly(high, { jump = true }, 1, PACE), { jump = true }, 5).gliding)
+	check("not by jumping off the ground", not go(s, { jump = true }, 8, WINGS).gliding)
+	local g = fly(high, { jump = true }, 200)
+	check("glides", near(g.position.y - 200, -28.780919276083836, 1e-6) and near(g.position.z - 2.5, 162.75342286445786, 1e-6) and g.position.x == 2.5, `{g.position.y} {g.position.z}`)
+	g = fly(fly(high, { jump = true, pitch = 40 }, 40), { yaw = 30, pitch = -30 }, 40)
+	check("dives, then climbs in a turn", near(g.position.x - 2.5, -8.474196798717461, 1e-6) and near(g.position.y - 200, -17.980815637168263, 1e-6) and near(g.position.z - 2.5, 33.61014805307332, 1e-6), `{g.position.x} {g.position.y} {g.position.z}`)
+	g = fly(high, { jump = true, pitch = -20 }, 30, PULLED)
+	check("a rocket pulls", near(g.position.y - 200, 18.406570856630793, 1e-6) and near(g.position.z - 2.5, 44.381873010034404, 1e-6), `{g.position.y} {g.position.z}`)
+	check("only who glides", fly(high, { pitch = -20 }, 30, PULLED).position.y < 180)
+	check("walking keys do nothing", fly(off, { forward = 1, left = 1 }, 20).position.z == fly(off, {}, 20).position.z)
+	check("taking it off ends it", not fly(off, {}, 1, PACE).gliding)
+	local down = fly(fly(Physics.start({ x = 2.5, y = 4, z = 2.5 }), { jump = true, pitch = 30 }, 1), { pitch = 30 }, 60)
+	check("lands and stands up", down.onGround and not down.gliding and down.tall == 1.8 and near(down.position.y, 1), down.position.y)
+	air:set(2, 100, 40, 1)
+	air:set(2, 102, 40, 1)
+	for y = 103, 110 do for x = 0, 5 do air:set(x, y, 40, 1) end end
+	local fast: any = table.clone(Physics.start({ x = 2.5, y = 101.1, z = 38 }))
+	fast.gliding, fast.tall, fast.velocity = true, 0.6, { x = 0, y = 0, z = 1 }
+	check("fits through a hole one block high", fly(fast, {}, 6).position.z > 41, fly(fast, {}, 6).position.z)
+	check("stays put where it was put", Physics.start({ x = 0, y = 0, z = 0 }, off).gliding)
+
+	local still, flat, dive = Mobs.spread(false, false, 0), Mobs.spread(true, false, 0), Mobs.spread(true, false, 1)
+	check("wings open wide, and close in a dive", near(flat[3], -math.pi / 2) and near(dive[1], still[1]) and near(dive[3], still[3]))
+
+	-- Low places
+	air:addLooks({ ["11"] = { n = "top_slab", p = "type=top", c = 0, b = { 0, 8, 0, 16, 16, 16 } } })
+	for z = 4, 8 do for x = 0, 5 do air:set(x, 2, z, 11) end end
+	local stand = fly(Physics.start({ x = 2.5, y = 1, z = 2.5 }), {}, 3)
+	check("can't walk under one and a half blocks", fly(stand, { forward = 1 }, 60).position.z < 4)
+	local under = fly(stand, { forward = 1, sneak = true }, 60)
+	check("sneaking fits", under.position.z > 5 and under.tall == 1.5 and near(Physics.eye(under), 1.27), under.position.z)
+	check("and they can't stand up there", fly(under, {}, 5).tall == 1.5)
+	check("and walk slowly", near(fly(under, { forward = 1 }, 21).position.z - fly(under, { forward = 1 }, 20).position.z, 4.317 / 20 * 0.3, 0.001))
+	check("until they're out", fly(under, { forward = 1 }, 80).tall == 1.8)
+end
+
 -- Mesher: every visible block covered once, nothing else
 w = flat()
 for i, p in { { 2, 1, 2, 1 }, { 3, 1, 2, 1 }, { 2, 2, 2, 1 }, { 8, 1, 8, 2 }, { 9, 1, 9, 5 } } do

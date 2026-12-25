@@ -7,7 +7,7 @@ local Pixels = require("./Pixels")
 local Mobs = {}
 
 export type Look = { k: { string }?, b: number?, c: number?, z: number?, p: number?, a: number?, h: number?, w: any }
-export type Piece = { shape: number, bone: number, textures: { string }, clear: boolean }
+export type Piece = { shape: number, bone: number, textures: { string }, clear: boolean, wing: { number }? } -- wing: which side, and where it's attached
 export type Layer = { texture: string, tint: number? }
 
 -- Minecraft's dyes, in its order
@@ -93,6 +93,11 @@ function Mobs.pieces(model: any, kind: string, look: Look): { Piece }
 		local material = w[slot] and string.match(w[slot][1], "^(.+)_" .. slot .. "$")
 		if material then put(slot, armour(if look.b and model.w and worn.boots then "humanoid_baby" elseif slot == "leggings" then "humanoid_leggings" else "humanoid", material)) end
 	end
+	if model.e and w.chestplate and w.chestplate[1] == "elytra" then
+		for _, e in model.e do
+			table.insert(pieces, { shape = e[1], bone = 1, textures = { "entity/equipment/wings/elytra" }, clear = false, wing = { e[2], e[3] / 1000, e[4] / 1000, e[5] / 1000 } })
+		end
+	end
 	if w.saddle then put("saddle", { `entity/equipment/{kind}_saddle/saddle` }) end
 	local body: string = if w.body then w.body[1] else ""
 	if string.find(body, "_horse_armor$") then put("armor", armour("horse_body", string.sub(body, 1, -13)))
@@ -101,6 +106,15 @@ function Mobs.pieces(model: any, kind: string, look: Look): { Piece }
 	elseif string.find(body, "_carpet$") then put("decor", { `entity/equipment/llama_body/{string.sub(body, 1, -8)}` })
 	elseif DEFAULTS[kind] then put("decor", { `entity/equipment/llama_body/{DEFAULTS[kind]}{if look.b then "_baby" else ""}` }) end
 	return pieces
+end
+
+-- How far wings are open, as { x, y, z } in radians, and how much lower they are in blocks. `down` is how much of the way someone goes is down, 0 to 1.
+function Mobs.spread(gliding: boolean, sneaking: boolean, down: number): { number }
+	if gliding then
+		local open = 1 - down ^ 1.5
+		return { math.rad(15 + 5 * open), 0, math.rad(-15 - 75 * open), 0 }
+	end
+	return if sneaking then { math.rad(40), math.rad(5), math.rad(-45), 3 / 16 } else { math.rad(15), 0, math.rad(-15), 0 }
 end
 
 -- Paints layers over each other. They're as big as the first one.

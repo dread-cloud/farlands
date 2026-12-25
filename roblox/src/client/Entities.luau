@@ -25,6 +25,7 @@ type Figure = {
 	solid: boolean, word: number?, label: TextLabel?, user: number?, look: Look,
 	parts: { [BasePart]: Color3 }, red: number?, dead: number?, swung: number?, walked: number,
 	body: Figures.Body?, order: {}?, -- which one it's waiting for: a new one means it no longer wants the old
+	glided: number, turned: number, -- for how many ticks, and how far they lean into a turn
 	age: number, stride: number, speed: number, facing: number, -- see Figures.Pose; `facing` is where its body faces, `at` its head
 }
 local Entities = {}
@@ -104,6 +105,7 @@ local function dress(self: Entities, f: Figure): boolean
 		if body then
 			if f.red then bodies:tint(body, Theme.bad) end
 			for _, p in body.parts do p.Parent = f.model end
+			for _, w in body.wings do w.part.Parent = f.model end
 		elseif not look.h then
 			plain(self, f)
 			if f.model.PrimaryPart then f.model:PivotTo(f.model.PrimaryPart.CFrame) end
@@ -123,16 +125,25 @@ local function dress(self: Entities, f: Figure): boolean
 	return true
 end
 
+-- How big it is. Players get lower when they sneak, and much more so when they swim or glide
+local function measure(f: Figure)
+	local size, pose = f.look.s or 1, f.look.p
+	f.wide, f.tall = f.width * size, f.height * size
+	if f.kind == "player" then f.tall *= if pose == 1 then 1.5 / 1.8 elseif pose == 3 or pose == 5 then 0.6 / 1.8 else 1 end
+end
+
 -- The figure as it looks now. The model's own part is at its feet, and everything turns around that.
 local function build(self: Entities, f: Figure)
 	local look = f.look
-	local size = look.s or 1
-	f.wide, f.tall = f.width * size, f.height * size
+	measure(f)
 	f.parts = {}
 	local keep: { [Instance]: boolean } = {}
 	local dressed = not UNSEEN[f.kind] and dress(self, f)
 	if not dressed then undress(self, f) end
-	if f.body then for _, p in f.body.parts do keep[p] = true end end
+	if f.body then
+		for _, p in f.body.parts do keep[p] = true end
+		for _, w in f.body.wings do keep[w.part] = true end
+	end
 	local before = if f.model.PrimaryPart then f.model.PrimaryPart.CFrame else nil
 	for _, child in f.model:GetChildren() do
 		if not keep[child] then child:Destroy() end
@@ -197,7 +208,7 @@ function Entities.spawn(self: Entities, e: any)
 	local f: Figure = {
 		kind = e.k, model = Instance.new("Model"), at = table.clone(e.at), to = e.at, width = e.wide or 0.6, height = e.tall or 1.8, wide = 0, tall = 0,
 		solid = not UNTOUCHABLE[e.k], word = e.n, label = nil, user = e.u, look = {}, parts = {}, red = nil, dead = nil, swung = nil, walked = 0,
-		body = nil, order = nil, age = math.random() * 1000, stride = 0, speed = 0, facing = e.at[4],
+		body = nil, order = nil, glided = 0, turned = 0, age = math.random() * 1000, stride = 0, speed = 0, facing = e.at[4],
 	}
 	build(self, f)
 	f.model.Parent = self.renderer.folder
@@ -209,7 +220,7 @@ local SLOTS = { "main_hand", "off_hand", "helmet", "chestplate", "leggings", "bo
 -- What changes often (its name) doesn't need it built again
 local function shape(l: Look): string
 	local i = l.i
-	local all = { `{l.h} {l.s} {l.c} {l.z} {l.v} {l.b} {l.a} {l.p == 4} {l.p == 1} {l.n ~= nil} {i and i[1]} {i and i[2]}`, table.concat(l.k or {}, "/") }
+	local all = { `{l.h} {l.s} {l.c} {l.z} {l.v} {l.b} {l.a} {l.p == 4} {l.p == 1} {l.p == 3 or l.p == 5} {l.n ~= nil} {i and i[1]} {i and i[2]}`, table.concat(l.k or {}, "/") }
 	for _, slot in SLOTS do
 		local worn = l.w and l.w[slot]
 		table.insert(all, if worn then `{worn[1]} {worn[2]}` else "")
@@ -222,6 +233,7 @@ function Entities.look(self: Entities, id: number, look: Look)
 	if not f then return end
 	local same = shape(f.look) == shape(look)
 	f.look = look
+	measure(f)
 	if not same then build(self, f) elseif f.label and not f.word and look.n then f.label.Text = self.words[look.n] or f.label.Text end
 end
 
@@ -307,7 +319,7 @@ local function stride(f: Figure, body: Figures.Body, dx: number, dz: number, dt:
 	local ticks = math.max(dt * 20, 0.001)
 	local far = math.sqrt(dx * dx + dz * dz) / ticks
 	f.age += ticks
-	local rides = f.look.p == 4 or f.dead ~= nil
+	local rides = f.look.p == 4 or f.look.p == 5 or f.dead ~= nil
 	f.speed += ((if rides then 0 else math.min(far * 4, 1)) - f.speed) * (1 - 0.6 ^ ticks)
 	f.stride += f.speed * ticks * (if f.look.b then 3 else 1)
 	if not body.rig.heads then
@@ -379,10 +391,31 @@ function Entities.step(self: Entities, dt: number)
 			if far then dx, dz = 0, 0 end
 			stride(f, body, if drive then dx else dx * part, if drive then dz else dz * part, dt)
 		end
+		local gliding = f.look.p == 5 and not f.dead
+		if gliding or (body and #body.wings > 0) then
+			-- What moves it towards where it is going, which stands in for its speed
+			local ticks = math.max(dt * 20, 0.001)
+			local dy = if far or seat then 0 else to[2] - at[2]
+			local flat = math.sqrt(dx * dx + dz * dz)
+			f.glided = if gliding then f.glided + ticks else 0
+			if gliding then
+				f.facing = at[4]
+				local x, z = -math.sin(math.rad(at[4])), math.cos(math.rad(at[4]))
+				local lean = if flat > 0.01 then math.sign(dx * z - dz * x) * math.acos(math.min(1, math.abs(dx * x + dz * z) / flat)) else 0
+				f.turned += (lean - f.turned) * part
+			else f.turned = 0 end
+			if body then
+				local long = math.sqrt(flat * flat + dy * dy)
+				local want = Mobs.spread(gliding, f.look.p == 1, if long > 0.01 then math.max(0, -dy / long) else 0)
+				local s, ease = body.spread, 1 - 0.7 ^ ticks
+				body.spread = { s[1] + (want[1] - s[1]) * ease, s[2] + (want[2] - s[2]) * ease, s[3] + (want[3] - s[3]) * ease, s[4] + (want[4] - s[4]) * ease }
+			end
+		else f.glided = 0 end
 		local yaw = if not body then 180 - at[4] elseif body.backwards then at[4] - 180 else 180 - f.facing
 		local cf = CFrame.new(self.renderer:at(at[1], at[2], at[3])) * CFrame.Angles(0, math.rad(yaw), 0)
 		local pose = f.look.p
 		if f.dead then cf *= CFrame.Angles(0, 0, math.min(1, (now - f.dead) * 3) * math.pi / 2)
+		elseif gliding then cf *= CFrame.Angles(-math.min(1, f.glided * f.glided / 100) * math.rad(90 + at[5]), 0, 0) * CFrame.Angles(0, f.turned, 0) -- head first
 		elseif pose == 2 or pose == 3 then cf *= CFrame.Angles(-math.pi / 2, 0, 0) -- lying in bed, or swimming
 		elseif not body and f.swung and now - f.swung < 0.25 then cf *= CFrame.Angles(-0.25 * math.sin((now - f.swung) * 4 * math.pi), 0, 0)
 		elseif pose == 1 and not body then cf *= CFrame.new(0, -0.2 * STUDS, 0) end
@@ -392,7 +425,7 @@ function Entities.step(self: Entities, dt: number)
 			if away < 24 or (self.turn + id) % (if away < 48 then 3 else 8) == 0 or body.poses[1] == CFrame.identity then
 				local swing = if f.swung then (now - f.swung) / body.rig.hits else 1
 				local steady = body.backwards or not body.rig.heads
-				bodies:pose(body, { age = f.age, walked = f.stride, speed = f.speed, hit = if swing < 1 then swing else nil, yaw = if steady then 0 else math.rad(between(f.facing, at[4])), pitch = math.rad(at[5]) })
+				bodies:pose(body, { age = f.age, walked = f.stride, speed = f.speed, hit = if swing < 1 then swing else nil, yaw = if steady then 0 else math.rad(between(f.facing, at[4])), pitch = if gliding then -math.pi / 4 else math.rad(at[5]) })
 			end
 			bodies:place(body, cf, moving, places)
 			table.insert(moving, f.model.PrimaryPart :: BasePart)

@@ -8,6 +8,7 @@ local Renderer = require(script.Parent.Renderer)
 local FILES: { [string]: string } = {
 	step = "rbxasset://sounds/action_footsteps_plastic.mp3", thud = "rbxasset://sounds/action_jump_land.mp3", jump = "rbxasset://sounds/action_jump.mp3",
 	creak = "rbxasset://sounds/action_get_up.mp3", swim = "rbxasset://sounds/action_swim.mp3", splash = "rbxasset://sounds/impact_water.mp3",
+	wind = "rbxasset://sounds/action_falling.mp3",
 	boom = "rbxasset://sounds/impact_explosion_03.mp3", hurt = "rbxasset://sounds/ouch.ogg", blip = "rbxasset://sounds/volume_slider.ogg",
 }
 -- The first pattern found in Minecraft's name for a sound decides: which file, how fast, how loud, and when to cut it off
@@ -31,7 +32,7 @@ Sounds.__index = Sounds
 Sounds.MOST = 16 -- at once
 
 function Sounds.new(renderer: Renderer.Renderer)
-	return setmetatable({ renderer = renderer, places = {} :: { { part: Part, sound: Sound } }, next = 0, stopAt = {} :: { [Sound]: number } }, Sounds)
+	return setmetatable({ renderer = renderer, places = {} :: { { part: Part, sound: Sound } }, next = 0, wind = nil :: Sound?, blows = false, stopAt = {} :: { [Sound]: number } }, Sounds)
 end
 export type Sounds = typeof(Sounds.new(nil :: any))
 
@@ -78,6 +79,27 @@ function Sounds.play(self: Sounds, name: string, at: { number }?, volume: number
 	end
 	sound:Play()
 	self.stopAt[sound] = if rule.cut then os.clock() + rule.cut else nil :: any
+end
+
+-- The air around someone who glides. 0 is silence.
+function Sounds.gust(self: Sounds, volume: number)
+	local sound = self.wind
+	if volume <= 0 then
+		if self.blows then (sound :: Sound):Stop() end
+		self.blows = false
+		return
+	end
+	if not sound then
+		sound = Instance.new("Sound")
+		local new = sound :: Sound
+		new.SoundId, new.Looped, new.Parent = FILES.wind, true, SoundService
+		self.wind = new
+	end
+	local s = sound :: Sound
+	s.Volume = math.min(volume, 1)
+	s.PlaybackSpeed = 1 + math.max(0, volume - 0.8)
+	if not self.blows then s:Play() end
+	self.blows = true
 end
 
 function Sounds.step(self: Sounds)

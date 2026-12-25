@@ -16,7 +16,7 @@ local World = require("../src/shared/World")
 
 local url, secret = process.args[1], process.args[2]
 local first, count, seconds = tonumber(process.args[3] or 700000001) :: number, tonumber(process.args[4] or 1) :: number, tonumber(process.args[5] or 0) :: number
-local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding
+local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding
 local SERVER = `lune-test-{os.time()}-{math.random(1e6, 9e6)}`
 local bytesIn, requests, slowest = 0, 0, 0
 
@@ -68,7 +68,7 @@ local replicator = Replicator.new(function(id, kind, payload)
 		c.lastBlock = payload
 	elseif kind == "teleport" then
 		c.teleports += 1
-		c.state = Physics.start({ x = payload.at[1], y = payload.at[2], z = payload.at[3] })
+		c.state = Physics.start({ x = payload.at[1], y = payload.at[2], z = payload.at[3] }, c.state)
 		if c.teleports == 1 then c.yaw = 0 end
 		table.insert(c.inputs, { "teleported", payload.id })
 	elseif kind == "ride" then -- as Main.client.luau does it
@@ -108,7 +108,13 @@ local replicator = Replicator.new(function(id, kind, payload)
 	elseif kind == "choices" then c.choices = payload
 	elseif kind == "book" then c.book = payload
 	elseif kind == "able" then c.able = payload
-	elseif kind == "pace" then c.pace = { speed = payload.speed, fly = 0.05, jump_boost = payload.jump_boost, levitation = payload.levitation, slow_falling = payload.slow_falling }
+	elseif kind == "pace" then c.pace = { speed = payload.speed, fly = 0.05, jump_boost = payload.jump_boost, levitation = payload.levitation, slow_falling = payload.slow_falling, glider = payload.glider, rockets = payload.rockets }
+	elseif kind == "glide" then
+		if payload.on then c.state.gliding = true
+		elseif payload.n == c.glides then
+			c.state.gliding = false
+			c.refused += 1
+		end
 	elseif kind == "xp" then c.level = payload.level
 	elseif kind == "title" then c.title = payload
 	elseif kind == "bar" then c.bar = payload.text
@@ -132,7 +138,7 @@ for i = 1, count do
 	clients[id] = {
 		id = id, name = if count == 1 then `RobloxTester{part}` else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
 		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, bag = Bag.new(), recipes = Recipes.new(), windows = 0,
-		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0,
+		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0, glides = 0, refused = 0,
 	}
 end
 
@@ -178,10 +184,14 @@ task.spawn(function()
 					+ (if c.forward > 0 then 16 else 0) + (if c.forward < 0 then 32 else 0) + (if c.left_ > 0 then 64 else 0) + (if c.left_ < 0 then 128 else 0) + (if d then 256 else 0) })
 				replicator:moved(c.id, p.x, p.y, p.z)
 			elseif c.state then
-				local s = Physics.step(c.state, { forward = c.forward, left = 0, yaw = c.yaw, jump = c.jump, sneak = false, sprint = c.sprint, flying = c.flying }, c.world, c.pace)
+				local s = Physics.step(c.state, { forward = c.forward, left = 0, yaw = c.yaw, pitch = c.pitch, jump = c.jump, sneak = c.sneak, sprint = c.sprint, flying = c.flying }, c.world, c.pace)
 				c.state = s
+				if s.opened then
+					c.glides += 1
+					push(c, { "glide", c.glides })
+				end
 				local p = s.position
-				push(c, { "move", p.x, p.y, p.z, c.yaw, c.pitch, (if s.onGround then 1 else 0) + (if c.sprint then 4 else 0) + (if s.blocked then 8 else 0) })
+				push(c, { "move", p.x, p.y, p.z, c.yaw, c.pitch, (if s.onGround then 1 else 0) + (if c.sneak then 2 else 0) + (if c.sprint then 4 else 0) + (if s.blocked then 8 else 0) })
 				replicator:moved(c.id, p.x, p.y, p.z)
 			end
 		end
@@ -208,6 +218,14 @@ task.spawn(function()
 	end
 end)
 
+-- Everyone else plays on when something here goes wrong, so stop them as well
+local function assert(ok: any, what: any?): any
+	if not ok then
+		print(`FAILED ({part}): {what or "a check"} at {debug.info(2, "l")}`)
+		process.exit(1)
+	end
+	return ok
+end
 local function wait(what: string, limit: number, test: () -> any)
 	local t = os.clock()
 	while not test() do
@@ -222,7 +240,7 @@ end
 local function look(c: Client): any
 	local yaw, pitch = math.rad(c.yaw), math.rad(c.pitch)
 	local p = c.state.position
-	return Aim.find(c.world, { p.x, p.y + Physics.EYE, p.z }, { -math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch) }, 4.5)
+	return Aim.find(c.world, { p.x, p.y + Physics.eye(c.state), p.z }, { -math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch) }, 4.5)
 end
 
 local me = clients[tostring(first)]
@@ -314,7 +332,115 @@ elseif count == 1 then
 		play(me.bag:close())
 		task.wait(0.4)
 	end
-	if part >= 3 then
+	if part == 5 then
+	-- Gliding
+	console(`fill {ox - 8} -60 -5 {ox + 8} -30 60 air`)
+	console(`fill {ox - 8} -61 -5 {ox + 8} -61 60 stone`)
+	console("clear " .. mc)
+	-- Asks the server itself, until it agrees
+	local function told(what: string, test: () -> string)
+		local had, asked = total("paper"), 0
+		wait(what, 4, function()
+			if os.clock() - asked > 0.3 then
+				asked = os.clock()
+				console(`execute {test()} run give {mc} paper`)
+			end
+			return total("paper") > had
+		end)
+	end
+	local function flies(yes: boolean): string return `{if yes then "if" else "unless"} entity @a[name="{mc}",nbt=\{FallFlying:1b\}]` end
+	local function up(height: number, pitch: number, z: number?)
+		me.pitch, me.yaw, me.jump = pitch, 0, false
+		local before = me.teleports
+		console(`tp {mc} {ox + 0.5} {height} {z or 0.5} 0 {pitch}`)
+		wait("is put up high", 4, function() return me.teleports > before and me.state.position.y > height - 4 end)
+		task.wait(0.3)
+		me.jump = true
+		task.wait(0.15)
+		me.jump = false
+	end
+	me.glides += 1
+	push(me, { "glide", me.glides })
+	wait("the server doesn't let just anyone glide", 4, function() return me.refused == 1 end)
+	me.refused = 0
+	console(`item replace entity {mc} armor.chest with elytra`)
+	wait("wears an elytra", 4, function() return me.pace.glider end)
+	up(20, 0)
+	assert(me.state.gliding, "spread their wings")
+	local put = me.teleports
+	told("the server agrees that they glide", function() return flies(true) end)
+	task.wait(2)
+	me.pitch = 35
+	task.wait(1)
+	me.pitch = -25
+	task.wait(1.2)
+	me.yaw = 60
+	me.pitch = 0
+	task.wait(0.5)
+	assert(me.state.gliding and me.refused == 0 and me.teleports == put, `glides on {me.refused} {me.teleports - put}`)
+	told("and where", function()
+		local p, v = me.state.position, me.state.velocity
+		return string.format("positioned %.3f %.3f %.3f if entity @a[name=\"%s\",distance=..6]", p.x - v.x * 3, p.y - v.y * 3, p.z - v.z * 3, mc)
+	end)
+
+	console(`give {mc} firework_rocket 3`)
+	wait("has rockets", 4, function() return find("firework_rocket", 0, 8) end)
+	push(me, { "slot", find("firework_rocket", 0, 8) })
+	up(30, -10)
+	put = me.teleports
+	push(me, { "item" })
+	wait("a rocket pulls them along", 4, function() return me.pace.rockets == 1 end)
+	task.wait(0.6)
+	local v = me.state.velocity
+	assert(math.sqrt(v.x ^ 2 + v.y ^ 2 + v.z ^ 2) > 1.5, "fast")
+	wait("and burns out", 6, function() return not me.pace.rockets end)
+	assert(me.state.gliding and me.refused == 0 and me.teleports == put, `still glides {me.refused} {me.teleports - put}`)
+	me.pitch = 5
+	up(-54, 5)
+	wait("lands", 10, function() return me.state.onGround and not me.state.gliding and me.state.tall == 1.8 end)
+	task.wait(0.5)
+	told("the server knows", function() return flies(false) end)
+	assert(me.health == 20, "lands softly: " .. me.health)
+
+	up(20, 0)
+	assert(me.state.gliding)
+	console(`item replace entity {mc} armor.chest with elytra[damage=431]`)
+	wait("a worn-out one stops working", 4, function() return not me.state.gliding and not me.pace.glider end)
+	console(`effect give {mc} slow_falling 30 0 true`)
+	console(`item replace entity {mc} armor.chest with leather_chestplate[glider=\{\},unbreakable=\{\}]`)
+	wait("anything can be made to glide with", 4, function() return me.pace.glider end)
+	console("effect clear " .. mc)
+
+	console(`fill {ox - 8} -60 30 {ox + 8} -20 30 stone`)
+	up(-24, 35, 0.5)
+	wait("flying into a wall hurts", 6, function() return me.health < 20 end)
+	console(`fill {ox - 8} -60 30 {ox + 8} -20 30 air`)
+	console(`effect give {mc} instant_health 1 5 true`)
+	console(`item replace entity {mc} armor.chest with air`)
+
+	console(`fill {ox - 2} -59 6 {ox + 2} -59 12 stone_slab[type=top]`)
+	console(`tp {mc} {ox + 0.5} -60 2.5 0 0`)
+	task.wait(1)
+	me.pitch = 0
+	put = me.teleports
+	me.sneak, me.forward = true, 1
+	task.wait(4)
+	assert(me.state.tall == 1.5 and me.state.position.z > 7, "sneaks into a low place: " .. me.state.position.z)
+	me.sneak = false
+	task.wait(1)
+	assert(me.state.tall == 1.5, "and can't stand up there")
+	wait("and out of it", 8, function() return me.state.position.z > 14 and me.state.tall == 1.8 end)
+	me.forward = 0
+	assert(me.teleports == put, `the server didn't mind {me.teleports - put}`)
+
+	console(`summon mannequin {ox + 0.5} -60 20 \{pose:"fall_flying",equipment:\{chest:\{id:"minecraft:elytra"\}\}\}`)
+	wait("sees someone else glide", 5, function()
+		for _, l in me.looks do if l.p == 5 and l.w and l.w.chestplate and l.w.chestplate[1] == "elytra" then return true end end
+		return false
+	end)
+	console(`kill @e[type=mannequin]`)
+	print("GLIDED")
+	elseif part >= 3 then
 	-- Riding. Whatever they steer, the server has to agree with every step of it
 	console(`fill {ox - 8} -60 -5 {ox + 8} -45 60 air`)
 	console(`fill {ox - 8} -63 -5 {ox + 8} -61 60 stone`)

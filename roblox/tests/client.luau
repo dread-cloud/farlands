@@ -1020,6 +1020,7 @@ if bodies then
 			{ "vindicator", { a = 1, w = { main_hand = { "iron_axe", 0 } } } }, { "sheep", { c = 3 } }, { "sheep", { z = 1 } }, { "cow", { k = { "warm" } } }, { "cow", { b = 1, s = 0.5 } }, { "pig", { w = { saddle = { "saddle", 0 } } } },
 			{ "wolf", { c = 11, p = 4 } }, { "cat", { k = { "calico" }, c = 14 } }, { "horse", { k = { "chestnut", "whitedots" }, w = { body = { "diamond_horse_armor", 0 }, saddle = { "saddle", 0 } } } }, { "trader_llama", { k = { "white" } } },
 			{ "slime", { s = 4 } }, { "arrow", {} }, { "tnt", {} }, { "creeper", {} }, { "enderman", {} }, { "iron_golem", {} }, { "tropical_fish", { k = { "b", "3", "1", "11" } } }, { "bee", { k = { "angry", "nectar" } } }, { "oak_boat", {} }, { "minecart", {} },
+			{ "player", { k = { "steve", "wide" }, w = { chestplate = { "elytra", 0 } } } }, { "player", { k = { "steve", "wide" }, p = 1, w = { chestplate = { "elytra", 0 } } } }, { "player", { k = { "alex", "slim" }, p = 5, w = { chestplate = { "elytra", 0 } } } },
 		}
 		local where = {}
 		for i, l in line do
@@ -1372,6 +1373,67 @@ rides = took("ride") or {}
 check("they can't look straight back in a boat", math.abs(math.abs((rides[6] - rides[5] + 180) % 360 - 180) - 105) < 1, `{rides[5]} {rides[6]}`)
 tell({ "ride", {} }, { "despawn", 80 }, { "despawn", 81 }, { "despawn", 82 }, { "teleport", { id = 10, at = { 24, 1, 20, 0, 0 } } })
 frames(10)
+all("teleported")
+
+-- Gliding
+stick = Vector3.zero
+camera.CFrame = roblox.CFrame.Angles(0, math.pi, 0) -- where +z is
+for x = 0, 2 do for z = 5, 9 do tell(chunk(x, z)) end end -- room to fly
+took("move")
+frames(30)
+local above = camera.CFrame.Position.Y - ((took("move") or {})[3] - 1) * STUDS
+tell({ "teleport", { id = 11, at = { 24, 200, 20, 0, 0 } } }, { "pace", { speed = 0.1, glider = 1 } })
+frames(30)
+took("glide")
+played = {}
+jump()
+check("jumping in the air spreads the wings", (took("glide") or {})[2] == 1)
+frames(60)
+local flew: any = took("move")
+check("the view gets lower", math.abs(above - (camera.CFrame.Position.Y - (flew[3] - 1) * STUDS) - 1.22 * STUDS) < 0.4 * STUDS, above - (camera.CFrame.Position.Y - (flew[3] - 1) * STUDS))
+frames(90)
+local on: any = took("move")
+check("glides", on[4] - flew[4] > 3 and flew[3] - on[3] < on[4] - flew[4], `{flew[3]} {flew[4]} {on[3]} {on[4]}`)
+check("the wind can be heard", (played[1] or {})[1] == "rbxasset://sounds/action_falling.mp3")
+tell({ "glide", { n = 0 } })
+frames(30)
+local still: any = took("move")
+check("an old no doesn't count", still[4] - on[4] > 1, still[4] - on[4])
+tell({ "pace", { speed = 0.1, glider = 1, rockets = 1 } })
+frames(30)
+local pulled: any = took("move")
+check("a rocket makes them faster", pulled[4] - still[4] > 8, pulled[4] - still[4])
+tell({ "pace", { speed = 0.1, glider = 1 } }, { "glide", { n = 1 } })
+frames(12)
+local down1: any = took("move")
+frames(60)
+local down2: any = took("move")
+check("the server can stop it", down1[3] - down2[3] > 5, down1[3] - down2[3])
+tell({ "teleport", { id = 12, at = { 24, 200, 20, 0, 0 } } }, { "glide", { n = 1, on = 1 } })
+frames(90)
+flew = took("move")
+check("or start it", flew[3] > 190 and flew[4] > 21 and took("glide") == nil, `{flew[3]} {flew[4]}`)
+tell({ "pace", { speed = 0.1 } }, { "teleport", { id = 13, at = { 24, 1, 20, 0, 0 } } }, { "spawn", { e = 90, k = "player", at = { 24, 1, 26, 0, 0 }, wide = 0.6, tall = 1.8 } }, { "look", { e = 90, l = { p = 5, w = { chestplate = { "elytra", 0 } } } } })
+frames(if bodies then 240 else 60)
+for i = 1, 20 do
+	tell({ "move", { 90, { 24, 1, 26 + i * 0.5, 0, 0 } } })
+	frames(6)
+end
+frames(40)
+local flier = thing(24, 1, 36)
+check("others glide", flier ~= nil)
+local most, wide = 0, 0
+for _, p in flier:GetChildren() do
+	if p:IsA("BasePart") and p ~= flier.PrimaryPart then
+		local at = p.CFrame.Position - (origin + Vector3.new(0, 0, 16) * STUDS)
+		most, wide = math.max(most, at.Y), math.max(wide, math.abs(at.X))
+	end
+end
+check("lying down", most > 0 and most < 0.7 * STUDS, most / STUDS)
+if bodies and painted then check("with open wings", wide > 0.5 * STUDS, wide / STUDS) end
+tell({ "despawn", 90 })
+frames(10)
+for x = 0, 2 do for z = 5, 9 do tell({ "unload", { x, z } }) end end
 all("teleported")
 
 -- Bad moments
