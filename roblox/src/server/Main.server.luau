@@ -17,6 +17,7 @@ local members: { [string]: Member } = {}
 
 local remote = Instance.new("RemoteEvent")
 remote.Name = "Farlands"
+remote:SetAttribute("Radius", Config.radius)
 remote.Parent = ReplicatedStorage
 
 -- https keeps the secret and the players' data private on the way. Plain http is for Studio only.
@@ -110,7 +111,7 @@ remote.OnServerEvent:Connect(function(player: Player, message: any)
 		local input = Inputs.check(raw)
 		if input then
 			table.insert(m.inputs, input)
-			if input[1] == "move" then replicator:moved(id, input[2], input[4]) end
+			if input[1] == "move" then replicator:moved(id, input[2], input[3], input[4]) end
 		end
 	end
 end)
@@ -132,7 +133,7 @@ local function sync()
 		replicator:event(event)
 	end
 	for id, m in members do
-		replicator:step(id, 3)
+		replicator:step(id, 4)
 		if #m.out > 0 then
 			remote:FireClient(m.player, m.out)
 			m.out = {}

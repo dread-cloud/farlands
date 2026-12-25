@@ -17,5 +17,10 @@ public interface PlayerLink {
     /** Describes a block state for Roblox: how it looks and what you bump into. */
     interface BlockCatalog {
         String describe(int state);
+
+        /** Whether it fills its block and hides everything behind it. */
+        default boolean hides(int state) {
+            return state != 0;
+        }
     }
 }

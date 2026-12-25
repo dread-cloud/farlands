@@ -2,8 +2,12 @@ package dev.farlands.plugin;
 
 import dev.farlands.bridge.PlayerLink;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.bukkit.Material;
 
 /**
  * What each block state looks like, read once from the running server, so it matches that exact version.
@@ -11,10 +15,16 @@ import java.util.Locale;
  * (Paper runs with Mojang's own class names). Kept in this one class.
  */
 final class ServerBlocks implements PlayerLink.BlockCatalog {
+    private static final Set<String> HELD = Set.of("bow", "crossbow", "trident", "shield", "spyglass", "goat_horn", "brush", "potion", "milk_bucket", "ominous_bottle");
+    private static final float[] USUAL_SIZE = {0.6f, 1.8f};
+
     final int stateCount;
     private final String[] described;
     private final String[] items;
     private final int[] itemBlocks;
+    private final boolean[] hides;
+    private final boolean[] held;
+    private final Map<String, float[]> sizes = new HashMap<>();
 
     ServerBlocks() throws ReflectiveOperationException {
         Class<?> block = Class.forName("net.minecraft.world.level.block.Block");
@@ -44,10 +54,13 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         java.lang.reflect.Field rgb = Class.forName("net.minecraft.world.level.material.MapColor").getField("col");
 
         described = new String[stateCount];
+        hides = new boolean[stateCount];
         for (int i = 0; i < stateCount; i++) {
             Object s = byId.invoke(null, i);
             String name = path(key.invoke(blockNames, getBlock.invoke(s)));
             StringBuilder out = new StringBuilder("{\"n\":\"").append(name).append('"');
+            String full = s.toString(); // Block{minecraft:oak_log}[axis=y]
+            if (full.endsWith("]")) out.append(",\"p\":\"").append(full, full.indexOf('[') + 1, full.length() - 1).append('"');
             if ((boolean) isAir.invoke(s)) {
                 described[i] = out.append(",\"air\":1}").toString();
                 continue;
@@ -55,6 +68,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
             String solid = boxes(collision.invoke(s, nowhere, origin));
             String seen = boxes(outline.invoke(s, nowhere, origin));
             out.append(",\"c\":").append((int) rgb.get(color.invoke(s, nowhere, origin)));
+            hides[i] = (boolean) occludes.invoke(s) && seen.equals("1") || name.endsWith("leaves"); // leaves are drawn without holes
             if ((boolean) occludes.invoke(s) && seen.equals("1")) out.append(",\"o\":1"); // hides what's behind it
             if ((boolean) replaceable.invoke(s)) out.append(",\"r\":1");
             if (!(boolean) fluidEmpty.invoke(fluid.invoke(s))) out.append(",\"f\":\"").append(name.contains("lava") ? "lava" : "water").append('"');
@@ -67,6 +81,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         Method itemById = Class.forName("net.minecraft.core.IdMap").getMethod("byId", int.class);
         items = new String[(int) Class.forName("net.minecraft.core.IdMap").getMethod("size").invoke(itemNames)];
         itemBlocks = new int[items.length];
+        held = new boolean[items.length];
         Method blockOf = block.getMethod("byItem", Class.forName("net.minecraft.world.item.Item"));
         Method usual = block.getMethod("defaultBlockState");
         Method idOf = block.getMethod("getId", Class.forName("net.minecraft.world.level.block.state.BlockState"));
@@ -74,12 +89,37 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
             Object item = itemById.invoke(itemNames, i);
             items[i] = path(key.invoke(itemNames, item));
             itemBlocks[i] = (int) idOf.invoke(null, usual.invoke(blockOf.invoke(null, item)));
+            Material material = Material.matchMaterial(items[i]);
+            held[i] = material != null && material.isEdible() || HELD.contains(items[i]) || items[i].endsWith("spear");
+        }
+
+        Class<?> entity = Class.forName("net.minecraft.world.entity.EntityType");
+        Method width = entity.getMethod("getWidth");
+        Method height = entity.getMethod("getHeight");
+        Object entityNames = registries.getField("ENTITY_TYPE").get(null);
+        for (Object type : (Iterable<?>) entityNames) {
+            sizes.put(path(key.invoke(entityNames, type)), new float[]{(float) width.invoke(type), (float) height.invoke(type)});
         }
     }
 
     @Override
     public String describe(int state) {
         return state >= 0 && state < stateCount ? described[state] : "{\"n\":\"unknown\",\"c\":16711935,\"b\":1,\"o\":1}";
+    }
+
+    @Override
+    public boolean hides(int state) {
+        return state >= 0 && state < stateCount ? hides[state] : true;
+    }
+
+    /** Whether the item is used by holding the button down: eating, drawing a bow, blocking. */
+    boolean held(int item) {
+        return item >= 0 && item < held.length && held[item];
+    }
+
+    /** How wide and tall an entity usually is, in blocks. */
+    float[] size(String type) {
+        return sizes.getOrDefault(type, USUAL_SIZE);
     }
 
     String item(int id) {

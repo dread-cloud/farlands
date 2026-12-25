@@ -32,6 +32,9 @@
 | `["slot",n]` | Hotbar slot, 0 to 8 |
 | `["teleported",id]` | Confirms a `teleport`. Moves before it are ignored |
 | `["respawn"]` | |
+| `["hit",entity]`, `["interact",entity]` | Left- and right-click an entity |
+| `["item"]`, `["release"]` | Use what's in hand (eat, draw a bow), and let go |
+| `["drop",all]`, `["swap"]` | Drop one (0) or the whole stack (1); swap hands |
 
 Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 
@@ -41,17 +44,19 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 
 | Event | |
 | --- | --- |
-| `states` `s:{id:look}` | What block states look like, once each, before they're first used. `n` name, `c` colour, `o` hides what's behind it, `r` can be built over, `f` fluid, `b` collision, `s` outline if different, `air` |
-| `chunk` `w,x,z,s` | World and chunk position; `s` lists the sections that aren't all air |
+| `states` `s:{id:look}` | What block states look like, once each, before they're first used. `n` name, `c` colour, `o` hides what's behind it, `r` can be built over, `f` fluid, `b` collision, `s` outline if different, `p` properties (`axis=y,...`), `air` |
+| `chunk` `w,x,z,f,s` | World and chunk position; `s` lists the sections that aren't all air. `f` is the section with the lowest ground open to the sky; below it is only caves |
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
-| `spawn` `w,e,k,n?,at` | Entity id, kind, name; `at` is x, y, z, yaw, pitch |
+| `spawn` `w,e,k,n?,wide,tall,at` | Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch |
 | `move` `e,at` and `despawn` `e` | |
 | `world` `p,w,e,mode` | Which world the player is in, their own entity id, game mode. Forget everything from before |
 | `teleport` `p,id,at` | Put the player here, then confirm |
+| `time` `p,time` | Time of day, 0 to 23999. Keep your own clock going from there |
 | `push` `p,v` | New velocity, blocks per 1/20 s |
 | `health` `p,health,food` | |
-| `hotbar` `p,items` | Nine of `[name,count,block]`, or `[]` for empty; `block` is 0 if it isn't one |
+| `hotbar` `p,items` | Nine of `[name,count,block,held]`, or `[]` for empty; `block` is 0 if it isn't one, `held` is 1 if it's used by holding the button |
+| `held` `p,slot` | The hotbar slot in hand, from last time |
 | `dig` `p,ticks` | How long the block takes to break |
 | `left` `p,reason` | |
 
@@ -60,3 +65,13 @@ sixteenths of a block.
 
 A section is `{"y":4,"p":[1,0],"d":"gAIAgB4B"}`: its height in sections, a palette of block states, and
 base64 of pairs of varints: how many blocks, then which palette entry. Blocks go x first, then z, then y.
+
+## From the Roblox server to its players
+
+The same events, without `t`, `w` and `p`, with these differences. Sections are `buffer`s, not base64:
+Roblox compresses them itself.
+
+| Message | |
+| --- | --- |
+| `chunk` `x,z,s,changes,low,floor` | From the surface up: section `low` and higher. `changes` happened since |
+| `deeper` `x,z,s,changes,low` | More of a chunk they have, now down to `low`, because they went down |

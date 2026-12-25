@@ -1,72 +1,185 @@
 --!strict
--- The player's side: reads the controls, runs Minecraft's movement here so it feels instant, shows
--- broken and placed blocks straight away, and lets the Minecraft server correct any of it.
-local ContextActionService = game:GetService("ContextActionService")
-local Lighting = game:GetService("Lighting")
+-- The player's side: runs Minecraft's movement here so it feels instant, shows broken and placed blocks
+-- straight away, and lets the Minecraft server correct any of it.
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
+local AssetService = game:GetService("AssetService")
 
-ReplicatedStorage:WaitForChild("Shared")
-local Aim = require(ReplicatedStorage.Shared.Aim)
-local Physics = require(ReplicatedStorage.Shared.Physics)
-local World = require(ReplicatedStorage.Shared.World)
+local Loading = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("Loading")) :: any
+if not game:IsLoaded() then game.Loaded:Wait() end
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Aim = require(Shared.Aim)
+local Physics = require(Shared.Physics)
+local Quality = require(Shared.Quality)
+local World = require(Shared.World)
+local Controls = require(script.Parent.Controls)
 local Entities = require(script.Parent.Entities)
 local Hud = require(script.Parent.Hud)
+local IconSheet = require(script.Parent.IconSheet)
 local Renderer = require(script.Parent.Renderer)
+local Sky = require(script.Parent.Sky)
 
-local REACH = 4.5
+local REACH, HIT_REACH = 4.5, 3
 local TICK = 1 / 20
+local PATIENCE = 20 -- seconds of loading before letting the player in anyway
 local player = Players.LocalPlayer :: Player
 local remote = ReplicatedStorage:WaitForChild("Farlands") :: RemoteEvent
-local controls = (require :: any)(player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule")):GetControls()
 
 local world = World.new()
-local renderer = Renderer.new(world)
+local quality = Quality.new(remote:GetAttribute("Radius") :: number? or 4)
+local renderer: Renderer.Renderer
+local function reach()
+	renderer:setReach(quality.reach)
+	Sky.reach(quality.reach)
+end
+renderer = Renderer.new(world, quality.reach, function() -- the device has no room for this much
+	quality:lower()
+	reach()
+end)
 local entities = Entities.new(renderer)
+
 local outgoing: { { any } } = {}
+local function send(...: any)
+	table.insert(outgoing, { ... })
+end
 local state: Physics.State? = nil
 local before: Physics.Vec = { x = 0, y = 0, z = 0 }
 local hotbar: { any } = {}
 local slot, health, food, creative = 0, 20, 20, false
+local loading: number? = os.clock() -- since when; nil once there's a world to stand in
 local gone = false -- not in Minecraft right now
-local jumpUntil = 0
-local breaking, placing, nextPlace = false, false, 0
+local usingItem, nextPlace = false, 0
 type Dig = { x: number, y: number, z: number, started: number, ticks: number? }
 local dig: Dig? = nil
 local nextDig = 0
 
+local controls: Controls.Controls
 local hud: Hud.Hud
+local icons: IconSheet.IconSheet? = nil
 local function showHotbar()
-	hud:hotbar(hotbar, function(block)
-		local look = if block and block ~= 0 then world.looks[block] else nil
-		return if look then Color3.fromRGB(look.color // 65536, look.color // 256 % 256, look.color % 256) else nil
-	end, slot)
+	hud:hotbar(hotbar, slot, function(item): (IconSheet.Icon?, Color3?)
+		local look = if item[3] and item[3] ~= 0 then world.looks[item[3]] else nil
+		local icon = if icons then icons:get(item[1], look) else nil
+		return icon, if look then Color3.fromRGB(look.color // 65536, look.color // 256 % 256, look.color % 256) else nil
+	end)
 end
 local function choose(n: number)
 	slot = n % 9
-	table.insert(outgoing, { "slot", slot })
+	send("slot", slot)
 	showHotbar()
 end
-hud = Hud.new(choose, function() -- the button on the message screen
+
+local function playing(): Physics.State?
+	return if health > 0 and not loading and not gone then state else nil
+end
+local function eye(s: Physics.State): { number }
+	return { s.position.x, s.position.y + Physics.EYE, s.position.z }
+end
+-- Which way: through the finger on the screen, or straight ahead
+local function towards(point: Vector2?): { number }
+	local camera = workspace.CurrentCamera :: Camera
+	local look = if point then camera:ScreenPointToRay(point.X, point.Y).Direction else camera.CFrame.LookVector
+	return { look.X, look.Y, look.Z }
+end
+local function target(s: Physics.State, point: Vector2?): Aim.Hit?
+	return Aim.find(world, eye(s), towards(point), REACH)
+end
+-- An entity there, if no block is in front of it
+local function someone(s: Physics.State, point: Vector2?): number?
+	local who, far = entities:aim(eye(s), towards(point), HIT_REACH)
+	local block = if who then target(s, point) else nil
+	return if block and block.distance < far then nil else who
+end
+
+local function place(s: Physics.State, hit: Aim.Hit, now: number)
+	nextPlace = now + 0.2
+	send("use", hit.x, hit.y, hit.z, hit.face, hit.at[1], hit.at[2], hit.at[3])
+	local item = hotbar[slot + 1]
+	local block = item and item[3]
+	if not block or block == 0 or not world.looks[block] then return end
+	if Aim.answers(world:look(hit.state).name) and not controls.sneaking then return end
+	local x, y, z = hit.x, hit.y, hit.z
+	if not world:look(hit.state).replaceable then
+		local d = Aim.STEP[hit.face]
+		x, y, z = x + d[1], y + d[2], z + d[3]
+	end
+	local there = world:get(x, y, z)
+	if there == nil or not world:look(there).replaceable then return end
+	local p, half = s.position, Physics.WIDTH / 2
+	if x < p.x + half and x + 1 > p.x - half and z < p.z + half and z + 1 > p.z - half and y < p.y + Physics.HEIGHT and y + 1 > p.y then return end
+	world:guess(x, y, z, block, now + 1.5)
+	renderer:block(x, y, z)
+end
+
+controls = Controls.new({
+	attack = function(point)
+		local s = playing()
+		local who = if s then someone(s, point) else nil
+		if who then send("hit", who) end
+		return who ~= nil
+	end,
+	use = function(point)
+		local s = playing()
+		if not s then return end
+		local who = someone(s, point)
+		if who then
+			send("interact", who)
+			return
+		end
+		local hit = target(s, point)
+		if hit then
+			place(s, hit, os.clock())
+			if Aim.answers(world:look(hit.state).name) and not controls.sneaking then return end
+		end
+		local item = hotbar[slot + 1]
+		if item and item[1] and item[3] == 0 then
+			usingItem = true
+			send("item")
+		end
+	end,
+	released = function()
+		if usingItem then send("release") end
+		usingItem = false
+	end,
+	slot = choose,
+	turn = function(by) choose(slot + by) end,
+	drop = function(all)
+		if playing() then send("drop", if all then 1 else 0) end
+	end,
+	swap = function()
+		if playing() then send("swap") end
+	end,
+})
+hud = Hud.new(controls, function() -- the button on the message screen
 	if gone then
 		gone = false
-		hud:say("Joining the Minecraft server…")
+		loading = os.clock()
+		hud:say(nil)
+		Loading.show("Joining the Minecraft server…")
 		remote:FireServer("rejoin")
 	else
-		table.insert(outgoing, { "respawn" })
+		send("respawn")
 	end
 end)
-hud:say("Joining the Minecraft server…")
 
+local function changes(list: { { number } })
+	for _, b in list do
+		world:set(b[1], b[2], b[3], b[4])
+	end
+end
 local on: { [string]: (any) -> () } = {
 	states = function(s) world:addLooks(s) end,
 	chunk = function(c)
-		world:addChunk(c.x, c.z, c.s)
-		for _, b in c.changes do
-			world:set(b[1], b[2], b[3], b[4])
-		end
+		world:addChunk(c.x, c.z, c.s, c.low, c.floor)
+		changes(c.changes)
+		renderer:chunk(c.x, c.z)
+	end,
+	deeper = function(c)
+		world:addSections(c.x, c.z, c.s, c.low)
+		changes(c.changes)
 		renderer:chunk(c.x, c.z)
 	end,
 	unload = function(c)
@@ -87,13 +200,20 @@ local on: { [string]: (any) -> () } = {
 		creative = w.mode == "creative"
 		state = nil
 		dig = nil
+		usingItem = false
+		controls:drop()
+		Sky.world(w.w)
+		loading = os.clock()
+		Loading.show("Loading the world…")
 	end,
+	time = function(t) Sky.time(t.time) end,
 	teleport = function(t)
 		local at = t.at
 		renderer:center(at[1], at[3])
+		renderer:follow(at[1], at[2], at[3])
 		state = Physics.start({ x = at[1], y = at[2], z = at[3] })
 		before = { x = at[1], y = at[2], z = at[3] }
-		table.insert(outgoing, { "teleported", t.id })
+		send("teleported", t.id)
 	end,
 	push = function(p)
 		if state then state.velocity = { x = p.v[1], y = p.v[2], z = p.v[3] } end
@@ -101,10 +221,19 @@ local on: { [string]: (any) -> () } = {
 	health = function(h)
 		health, food = h.health, h.food
 		hud:vitals(health, food)
-		if health <= 0 then hud:say("You died", "Respawn") elseif not gone then hud:say(nil) end
+		if health <= 0 then
+			controls:drop()
+			hud:say("You died", "Respawn")
+		elseif not gone then
+			hud:say(nil)
+		end
 	end,
 	hotbar = function(h)
 		hotbar = h.items
+		showHotbar()
+	end,
+	held = function(h) -- the slot Minecraft remembers they had
+		slot = h.slot
 		showHotbar()
 	end,
 	dig = function(d)
@@ -113,82 +242,37 @@ local on: { [string]: (any) -> () } = {
 	left = function(l)
 		gone = true
 		state = nil
+		controls:drop()
+		Loading.hide()
 		hud:say(l.reason, "Join again")
 	end,
 	spawn = function(e) entities:spawn(e) end,
 	move = function(m) entities:move(m[1], m[2]) end,
 	despawn = function(id) entities:despawn(id) end,
 }
-remote.OnClientEvent:Connect(function(messages: { any })
-	for _, m in messages do
-		local handler = on[m[1]]
-		if handler then handler(m[2]) end
-	end
-end)
-
--- Controls. Moving and looking are Roblox's own, so they work on every device already.
-UserInputService.JumpRequest:Connect(function() -- the jump button on phones
-	jumpUntil = os.clock() + 0.15
-end)
-local function hold(set: (boolean) -> ()): (string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult?
-	return function(_, inputState)
-		if inputState == Enum.UserInputState.Begin then set(true) elseif inputState ~= Enum.UserInputState.Change then set(false) end
-		return Enum.ContextActionResult.Pass
-	end
-end
-ContextActionService:BindAction("Break", hold(function(v) breaking = v end), true, Enum.UserInputType.MouseButton1, Enum.KeyCode.ButtonR2)
-ContextActionService:BindAction("Place", hold(function(v)
-	placing = v
-	nextPlace = 0
-end), true, Enum.UserInputType.MouseButton2, Enum.KeyCode.ButtonL2)
-local buttons: { [string]: UDim2 } = { Break = UDim2.new(1, -170, 1, -150), Place = UDim2.new(1, -90, 1, -200) }
-for name, position in buttons do
-	ContextActionService:SetTitle(name, name)
-	ContextActionService:SetPosition(name, position)
-end
-UserInputService.InputBegan:Connect(function(input, used)
-	if used then return end
-	local number = input.KeyCode.Value - Enum.KeyCode.One.Value
-	if number >= 0 and number <= 8 then choose(number)
-	elseif input.KeyCode == Enum.KeyCode.ButtonR1 then choose(slot + 1)
-	elseif input.KeyCode == Enum.KeyCode.ButtonL1 then choose(slot - 1) end
-end)
-UserInputService.InputChanged:Connect(function(input, used)
-	if not used and input.UserInputType == Enum.UserInputType.MouseWheel then choose(slot - math.sign(input.Position.Z)) end
-end)
-
-local function facing(): (number, number, Vector3)
-	local look = (workspace.CurrentCamera :: Camera).CFrame.LookVector
-	return math.deg(math.atan2(-look.X, look.Z)), -math.deg(math.asin(math.clamp(look.Y, -1, 1))), look
-end
-
-local function target(s: Physics.State, look: Vector3): Aim.Hit?
-	local p = s.position
-	return Aim.find(world, { p.x, p.y + Physics.EYE, p.z }, { look.X, look.Y, look.Z }, REACH)
-end
 
 local function stopDigging()
 	if dig then
 		dig = nil
-		table.insert(outgoing, { "undig" })
+		send("undig")
 	end
 	hud:digging(nil)
 end
 
-local function dighold(s: Physics.State, look: Vector3, now: number)
-	local hit = if breaking then target(s, look) else nil
+local function digging(s: Physics.State, now: number)
+	local hit = if controls.breaking then target(s, controls.point) else nil
 	if dig and (not hit or hit.x ~= dig.x or hit.y ~= dig.y or hit.z ~= dig.z) then stopDigging() end
 	if not hit then return end
 	if not dig then
 		if now < nextDig then return end
 		dig = { x = hit.x, y = hit.y, z = hit.z, started = now }
-		table.insert(outgoing, { "dig", hit.x, hit.y, hit.z, hit.face })
+		send("dig", hit.x, hit.y, hit.z, hit.face)
 		return
 	end
 	local ticks = dig.ticks
 	if not ticks or ticks < 0 then return end -- not told yet, or it can't be broken
 	local part = if ticks == 0 then 1 else (now - dig.started) / (ticks * TICK)
-	hud:digging(part)
+	hud:digging(part, controls.point)
 	if part >= 1 then -- show it now; the server's answer follows
 		world:guess(dig.x, dig.y, dig.z, 0, now + 2)
 		renderer:block(dig.x, dig.y, dig.z)
@@ -198,87 +282,110 @@ local function dighold(s: Physics.State, look: Vector3, now: number)
 	end
 end
 
-local function place(s: Physics.State, look: Vector3, now: number)
-	if not placing or now < nextPlace then return end
-	nextPlace = now + 0.2
-	local hit = target(s, look)
-	if not hit then return end
-	table.insert(outgoing, { "use", hit.x, hit.y, hit.z, hit.face, hit.at[1], hit.at[2], hit.at[3] })
-	local item = hotbar[slot + 1]
-	local block = item and item[3]
-	if not block or block == 0 or not world.looks[block] then return end
-	local x, y, z = hit.x, hit.y, hit.z
-	if not world:look(hit.state).replaceable then
-		local d = Aim.STEP[hit.face]
-		x, y, z = x + d[1], y + d[2], z + d[3]
-	end
-	local there = world:get(x, y, z)
-	if there == nil or not world:look(there).replaceable then return end
-	local p, half = s.position, Physics.WIDTH / 2
-	if x < p.x + half and x + 1 > p.x - half and z < p.z + half and z + 1 > p.z - half and y < p.y + Physics.HEIGHT and y + 1 > p.y then return end
-	world:guess(x, y, z, block, now + 1.5)
-	renderer:block(x, y, z)
-end
-
 local function step(now: number)
 	for _, b in world:expire(now) do -- the server never agreed
 		renderer:block(b[1], b[2], b[3])
 	end
-	local s = state
-	if s and health > 0 then
-		local yaw, pitch, look = facing()
-		local move: Vector3 = controls:GetMoveVector()
-		local keys = UserInputService
-		local sneak = keys:IsKeyDown(Enum.KeyCode.LeftShift) or keys:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonB)
-		local stick = UserInputService.PreferredInput ~= Enum.PreferredInput.KeyboardAndMouse
-		local sprint = food > 6 and not sneak and -move.Z > 0 and (keys:IsKeyDown(Enum.KeyCode.LeftControl) or (stick and -move.Z > 0.9))
-		local jump = keys:IsKeyDown(Enum.KeyCode.Space) or keys:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonA) or now < jumpUntil
-		if keys:GetFocusedTextBox() then sneak, sprint, jump = false, false, false end
+	local s = playing()
+	if s then
+		local item = hotbar[slot + 1]
+		local moves = controls:moves(item ~= nil and item[4] == 1)
+		local look = (workspace.CurrentCamera :: Camera).CFrame.LookVector
+		local yaw, pitch = math.deg(math.atan2(-look.X, look.Z)), -math.deg(math.asin(math.clamp(look.Y, -1, 1)))
+		local sprint = moves.sprint and food > 6
 		before = s.position
-		local after = Physics.step(s, { forward = -move.Z, left = -move.X, yaw = yaw, jump = jump, sneak = sneak, sprint = sprint }, world)
+		local after = Physics.step(s, { forward = moves.forward, left = moves.left, yaw = yaw, jump = moves.jump, sneak = moves.sneak, sprint = sprint }, world)
 		state = after
 		local p = after.position
-		table.insert(outgoing, { "move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if sneak then 2 else 0) + (if sprint then 4 else 0) + (if after.blocked then 8 else 0) })
-		dighold(after, look, now)
-		place(after, look, now)
+		send("move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if moves.sneak then 2 else 0) + (if sprint then 4 else 0) + (if after.blocked then 8 else 0))
+		digging(after, now)
+		if controls.using and not usingItem and now >= nextPlace and item and item[3] and item[3] ~= 0 then -- holding it down builds on
+			local hit = target(after, controls.point)
+			if hit then place(after, hit, now) end
+		end
 	end
+	hud:step()
 	if #outgoing > 0 then
 		remote:FireServer(outgoing)
 		outgoing = {}
 	end
 end
 
+-- Lets the player in once what's around them is there to see
+local function load(started: number, now: number)
+	if gone then return end
+	local problem = player:GetAttribute("Problem")
+	if problem then
+		Loading.show(tostring(problem) .. ". Trying again…")
+	elseif state then
+		local part = renderer:progress(math.min(2, quality.reach))
+		Loading.show("Loading the world…", part)
+		if part >= 1 or (now - started > PATIENCE and part > 0) then
+			loading = nil
+			Loading.hide()
+		end
+	end
+end
+
 local waiting = 0
 RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, function(dt: number)
+	local now = os.clock()
+	if loading then load(loading, now) elseif quality:frame(dt) then reach() end
 	waiting = math.min(waiting + dt, 0.25)
 	while waiting >= TICK do
 		waiting -= TICK
-		step(os.clock())
+		step(now)
 	end
 	local s = state
 	if s then
 		local a, b, part = before, s.position, waiting / TICK
 		local x, y, z = a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part, a.z + (b.z - a.z) * part
-		local eye = renderer:at(x, y + Physics.EYE, z)
+		local at = renderer:at(x, y + Physics.EYE, z)
 		local camera = workspace.CurrentCamera :: Camera
-		camera.CFrame = CFrame.new(eye) * camera.CFrame.Rotation -- Roblox turned it, we place it
-		camera.Focus = CFrame.new(eye)
+		camera.CFrame = CFrame.new(at) * camera.CFrame.Rotation -- Roblox turned it, we place it
+		camera.Focus = CFrame.new(at)
 		local body = player.Character and player.Character.PrimaryPart
-		if body then body.CFrame = CFrame.new(eye) end
+		if body then body.CFrame = CFrame.new(at) end
 		renderer:follow(x, y, z)
-		renderer:step(0.004, x, y, z)
 	end
+	renderer:step(if loading then 0.012 else 0.004)
 	entities:step(dt)
 end)
 
 player:GetAttributeChangedSignal("Problem"):Connect(function()
 	local problem = player:GetAttribute("Problem")
-	if gone then return end
+	if gone or loading then return end
 	if problem then hud:say(tostring(problem) .. ". Trying again…") elseif health > 0 then hud:say(nil) end
 end)
 
+remote.OnClientEvent:Connect(function(messages: { any })
+	for _, m in messages do
+		local handler = on[m[1]]
+		if handler then handler(m[2]) end
+	end
+end)
+
 player.DevEnableMouseLock = false
-Lighting.FogColor = Color3.fromRGB(150, 195, 240)
-Lighting.FogStart = 40 * Renderer.STUDS
-Lighting.FogEnd = 72 * Renderer.STUDS
+Sky.reach(quality.reach)
+task.spawn(function()
+	while task.wait(1) do
+		Sky.step()
+		if loading then Loading.tip(Controls.help()) end
+	end
+end)
+Loading.tip(Controls.help())
+Loading.show("Getting the textures ready…", 0.2)
+task.wait()
+local assets = ReplicatedStorage:FindFirstChild("Assets") -- made by scripts/textures.py, if whoever built this ran it
+local data = if assets then HttpService:JSONDecode((require :: any)(assets)) else nil
+local painter = renderer:start(data)
+if painter then
+	icons = IconSheet.new(painter.models, painter.pixels)
+	pcall(function()
+		local wall = AssetService:CreateEditableImage({ Size = Vector2.new(64, 64) })
+		wall:WritePixelsBuffer(Vector2.zero, Vector2.new(64, 64), painter.pixels:cell(painter.models:cell("block/dirt", 0xFFFFFF, false), 64, 0))
+		Loading.backdrop(Content.fromObject(wall))
+	end)
+end
+Loading.show("Joining the Minecraft server…")
 remote:FireServer("ready")

@@ -2,9 +2,12 @@
 --!native
 -- The blocks a player knows about. Plain Luau: no Roblox calls, so it can be tested outside Roblox.
 -- Coordinates are Minecraft's: whole blocks, y up.
+local Base64 = require("./Base64")
+
 export type Box = { number } -- x0, y0, z0, x1, y1, z1, in blocks
 export type Look = {
 	name: string,
+	properties: string?, -- "axis=y" and so on, for finding its shape
 	color: number,
 	air: boolean,
 	opaque: boolean, -- fills its block and hides what's behind it
@@ -12,8 +15,10 @@ export type Look = {
 	fluid: string?,
 	solid: { Box }, -- what you bump into
 	seen: { Box }, -- what you see and aim at
+	unseen: boolean?, -- there, but never drawn
 }
-type Chunk = { x: number, z: number, sections: { [number]: buffer }, floor: number? }
+-- low: the lowest section we were sent. What's below that comes when the player goes there.
+type Chunk = { x: number, z: number, sections: { [number]: buffer }, low: number, floor: number? }
 type Guess = { truth: number, expires: number }
 
 local World = {}
@@ -27,35 +32,6 @@ local FULL: { Box } = { { 0, 0, 0, 1, 1, 1 } }
 local NONE: { Box } = {}
 local AIR: Look = { name = "air", color = 0, air = true, opaque = false, replaceable = true, solid = NONE, seen = NONE }
 
-local decode64 = table.create(256, 0)
-do
-	local letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	for i = 1, 64 do
-		decode64[string.byte(letters, i) + 1] = i - 1
-	end
-end
-
-local function bytes(text: string): (buffer, number)
-	local length = #text
-	local size = length // 4 * 3
-	if string.sub(text, -2) == "==" then
-		size -= 2
-	elseif string.sub(text, -1) == "=" then
-		size -= 1
-	end
-	local out = buffer.create(size)
-	local at = 0
-	for i = 1, length, 4 do
-		local a, b, c, d = string.byte(text, i, i + 3)
-		local n = decode64[a + 1] * 262144 + decode64[b + 1] * 4096 + decode64[c + 1] * 64 + decode64[d + 1]
-		if at < size then buffer.writeu8(out, at, n // 65536) end
-		if at + 1 < size then buffer.writeu8(out, at + 1, n // 256 % 256) end
-		if at + 2 < size then buffer.writeu8(out, at + 2, n % 256) end
-		at += 3
-	end
-	return out, size
-end
-
 local function boxes(raw: any): { Box }
 	if raw == nil or raw == 0 then return NONE end
 	if raw == 1 then return FULL end
@@ -66,6 +42,8 @@ local function boxes(raw: any): { Box }
 	return list
 end
 
+local UNSEEN: { [string]: boolean } = { barrier = true, light = true, structure_void = true, moving_piston = true }
+
 local function key(x: number, z: number): string
 	return x .. "," .. z
 end
@@ -75,8 +53,9 @@ function World.new(): World
 end
 
 -- The section wire format is in docs/protocol.md: a palette, then runs in y, z, x order.
-function World.decodeSection(palette: { number }, data: string): buffer
-	local raw, size = bytes(data)
+function World.decodeSection(palette: { number }, data: string | buffer): buffer
+	local raw: buffer = if type(data) == "string" then (Base64.decode(data)) else data
+	local size = buffer.len(raw)
 	local out = buffer.create(4096 * 2)
 	local at, index = 0, 0
 	local function varint(): number
@@ -102,13 +81,14 @@ function World.decodeSection(palette: { number }, data: string): buffer
 end
 
 function World.addLooks(self: World, states: { [string]: any })
-	for id, s in states do
+	for id, s: any in states do
 		local solid = boxes(s.b)
 		local seen = if s.s ~= nil then boxes(s.s) else solid
 		-- We draw no holes in leaves, so they hide what's behind them like any full block.
-		local hides = s.o == 1 or (seen == FULL and solid == FULL and not string.find(s.n, "glass", 1, true) and not string.find(s.n, "ice", 1, true))
+		local hides = s.o == 1 or string.find(s.n, "leaves$") ~= nil
 		self.looks[tonumber(id) :: number] = {
 			name = s.n,
+			properties = s.p,
 			color = s.c or 0,
 			air = s.air == 1,
 			opaque = hides,
@@ -116,7 +96,8 @@ function World.addLooks(self: World, states: { [string]: any })
 			fluid = s.f,
 			solid = solid,
 			seen = seen,
-		}
+			unseen = UNSEEN[s.n],
+		} :: Look
 	end
 end
 
@@ -124,12 +105,20 @@ function World.look(self: World, state: number): Look
 	return self.looks[state] or AIR
 end
 
-function World.addChunk(self: World, x: number, z: number, sections: { any })
-	local chunk: Chunk = { x = x, z = z, sections = {} }
+-- Without `low` it's the whole chunk.
+function World.addChunk(self: World, x: number, z: number, sections: { any }, low: number?, floor: number?)
+	self.chunks[key(x, z)] = { x = x, z = z, sections = {}, low = low or -math.huge, floor = floor }
+	self:addSections(x, z, sections, low)
+end
+
+-- The deeper part of a chunk we have, down to `low`.
+function World.addSections(self: World, x: number, z: number, sections: { any }, low: number?)
+	local chunk = self.chunks[key(x, z)]
+	if not chunk then return end
 	for _, s in sections do
 		chunk.sections[s.y] = World.decodeSection(s.p, s.d)
 	end
-	self.chunks[key(x, z)] = chunk
+	chunk.low = low or chunk.low
 end
 
 function World.removeChunk(self: World, x: number, z: number)
@@ -140,18 +129,18 @@ function World.hasChunk(self: World, x: number, z: number): boolean
 	return self.chunks[key(x, z)] ~= nil
 end
 
--- The block state at a position, or nil if that chunk hasn't arrived.
+-- The block state at a position, or nil if we haven't been sent it.
 function World.get(self: World, x: number, y: number, z: number): number?
 	local chunk = self.chunks[key(x // 16, z // 16)]
 	if not chunk then return nil end
 	local section = chunk.sections[y // 16]
-	if not section then return 0 end
+	if not section then return if y // 16 < chunk.low then nil else 0 end
 	return buffer.readu16(section, (y % 16 * 256 + z % 16 * 16 + x % 16) * 2)
 end
 
 local function write(self: World, x: number, y: number, z: number, state: number): boolean
 	local chunk = self.chunks[key(x // 16, z // 16)]
-	if not chunk then return false end
+	if not chunk or y // 16 < chunk.low then return false end
 	local section = chunk.sections[y // 16]
 	if not section then
 		section = buffer.create(4096 * 2)

@@ -89,6 +89,15 @@ class GatewayTest {
     }
 
     @Test
+    void actionsAreChecked() throws Exception {
+        sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        sync(2, 0, "[" + player(1, "[[\"hit\",2147483647],[\"item\"],[\"drop\",1],[\"swap\"]]") + ","
+                + player(2, "[[\"hit\",2147483648]]") + "]");
+        sync(3, 0, "[" + player(1, "[]") + "," + player(2, "[[\"swap\",1]]") + "]");
+        assertEquals(List.of("P1[\"hit\",2147483647]", "P1[\"item\"]", "P1[\"drop\",1]", "P1[\"swap\"]"), log.subList(2, log.size()));
+    }
+
+    @Test
     void nonsenseIsRefused() throws Exception {
         for (String bad : new String[]{"", "[]", "{}", "nope", "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":5}",
                 "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":[{\"id\":{}}]}"}) {
@@ -113,6 +122,7 @@ class GatewayTest {
         String first = sync(2, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
         assertEquals(1, first.split("\"t\":\"chunk\"", -1).length - 1);
         assertTrue(first.indexOf("block7") > 0 && first.indexOf("block7") < first.indexOf("\"t\":\"chunk\""), "described before it's used");
+        assertTrue(first.contains("\"f\":1,"), "the lowest ground open to the sky");
         long seq = JsonParser.parseString(first).getAsJsonObject().get("seq").getAsLong();
         host.unload("1", key);
         assertFalse(sync(3, seq, "[" + player(1, "[]") + "," + player(2, "[]") + "]").contains("unload"), "someone still sees it");

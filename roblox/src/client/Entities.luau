@@ -1,21 +1,24 @@
 --!strict
 -- Other players and mobs, as simple figures that glide between updates.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Aim = require(ReplicatedStorage:WaitForChild("Shared").Aim)
 local Renderer = require(script.Parent.Renderer)
 local STUDS = Renderer.STUDS
 
-type Figure = { model: Model, at: { number }, to: { number }, height: number }
+type Figure = { model: Model, at: { number }, to: { number }, wide: number, tall: number, solid: boolean }
 local Entities = {}
 Entities.__index = Entities
 
--- width, height in blocks, colour
-local KINDS: { [string]: { any } } = {
-	cow = { 0.9, 1.4, Color3.fromRGB(80, 60, 45) }, pig = { 0.9, 0.9, Color3.fromRGB(235, 160, 160) },
-	sheep = { 0.9, 1.3, Color3.fromRGB(230, 230, 230) }, chicken = { 0.4, 0.7, Color3.fromRGB(245, 245, 245) },
-	zombie = { 0.6, 1.95, Color3.fromRGB(75, 120, 65) }, skeleton = { 0.6, 1.99, Color3.fromRGB(200, 200, 200) },
-	creeper = { 0.6, 1.7, Color3.fromRGB(90, 175, 80) }, spider = { 1.4, 0.9, Color3.fromRGB(50, 45, 45) },
-	item = { 0.25, 0.25, Color3.fromRGB(250, 215, 100) },
+local COLOURS: { [string]: Color3 } = {
+	cow = Color3.fromRGB(80, 60, 45), pig = Color3.fromRGB(235, 160, 160), sheep = Color3.fromRGB(230, 230, 230), chicken = Color3.fromRGB(245, 245, 245),
+	horse = Color3.fromRGB(120, 80, 50), wolf = Color3.fromRGB(215, 210, 205), villager = Color3.fromRGB(150, 110, 85), iron_golem = Color3.fromRGB(215, 205, 190),
+	zombie = Color3.fromRGB(75, 120, 65), skeleton = Color3.fromRGB(200, 200, 200), creeper = Color3.fromRGB(90, 175, 80), spider = Color3.fromRGB(50, 45, 45),
+	enderman = Color3.fromRGB(25, 22, 30), drowned = Color3.fromRGB(85, 145, 140), husk = Color3.fromRGB(165, 145, 100), slime = Color3.fromRGB(120, 200, 100),
+	squid = Color3.fromRGB(45, 65, 90), salmon = Color3.fromRGB(165, 60, 55), cod = Color3.fromRGB(180, 150, 110), bat = Color3.fromRGB(75, 60, 50),
+	item = Color3.fromRGB(250, 215, 100), experience_orb = Color3.fromRGB(150, 230, 60), arrow = Color3.fromRGB(150, 130, 100), boat = Color3.fromRGB(150, 115, 65),
 }
-local OTHER = { 0.6, 1.8, Color3.fromRGB(150, 150, 160) }
+local OTHER = Color3.fromRGB(150, 150, 160)
+local UNTOUCHABLE: { [string]: boolean } = { item = true, experience_orb = true, arrow = true, spectral_arrow = true, falling_block = true, lightning_bolt = true, text_display = true, item_display = true, block_display = true, marker = true }
 
 function Entities.new(renderer: Renderer.Renderer)
 	return setmetatable({ renderer = renderer, figures = {} :: { [number]: Figure }, me = -1 }, Entities)
@@ -40,8 +43,7 @@ function Entities.spawn(self: Entities, e: any)
 	if e.e == self.me then return end
 	self:despawn(e.e)
 	local model = Instance.new("Model")
-	local kind = KINDS[e.k] or OTHER
-	local height: number = kind[2]
+	local wide, height = e.wide or 0.6, e.tall or 1.8
 	local feet = Instance.new("Part") -- everything turns around this
 	feet.Size = Vector3.one * 0.1
 	feet.Transparency = 1
@@ -52,12 +54,11 @@ function Entities.spawn(self: Entities, e: any)
 	feet.Parent = model
 	model.PrimaryPart = feet
 	if e.k == "player" then
-		height = 1.8
 		box(model, Vector3.new(0.5, 0.7, 0.25), 0.35, Color3.fromRGB(50, 60, 130))
 		box(model, Vector3.new(0.6, 0.7, 0.3), 1.05, Color3.fromRGB(0, 150, 160))
 		box(model, Vector3.new(0.45, 0.4, 0.45), 1.6, Color3.fromRGB(235, 190, 150))
 	else
-		box(model, Vector3.new(kind[1], height, kind[1]), height / 2, kind[3])
+		box(model, Vector3.new(wide, height, wide), height / 2, COLOURS[e.k] or OTHER)
 	end
 	if e.n then
 		local gui = Instance.new("BillboardGui")
@@ -77,7 +78,7 @@ function Entities.spawn(self: Entities, e: any)
 		gui.Parent = model
 	end
 	model.Parent = self.renderer.folder
-	self.figures[e.e] = { model = model, at = table.clone(e.at), to = e.at, height = height }
+	self.figures[e.e] = { model = model, at = table.clone(e.at), to = e.at, wide = wide, tall = height, solid = not UNTOUCHABLE[e.k] }
 end
 
 function Entities.move(self: Entities, id: number, to: { number })
@@ -91,6 +92,18 @@ function Entities.despawn(self: Entities, id: number)
 		self.figures[id] = nil
 		f.model:Destroy()
 	end
+end
+
+-- Who is in the way of a look from `origin` (in blocks), and how far off
+function Entities.aim(self: Entities, origin: { number }, direction: { number }, reach: number): (number?, number)
+	local best: number?, nearest = nil, reach
+	for id, f in self.figures do
+		if not f.solid then continue end
+		local x, y, z, half = f.at[1], f.at[2], f.at[3], f.wide / 2 + 0.05
+		local hit = Aim.box(origin, direction, { x - half, y, z - half, x + half, y + f.tall, z + half }, nearest)
+		if hit then best, nearest = id, hit end
+	end
+	return best, nearest
 end
 
 function Entities.clear(self: Entities)

@@ -31,6 +31,20 @@ local bridge = Bridge.new(function(body)
 	return true, r.statusCode, r.body
 end, function(v) return serde.encode("json", v) end, function(s) return serde.decode("json", s) end)
 
+local LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function base64(data: buffer): string
+	local out, size = {}, buffer.len(data)
+	for i = 0, size - 1, 3 do
+		local function at(o: number): number return if i + o < size then buffer.readu8(data, i + o) else 0 end
+		local n = at(0) * 65536 + at(1) * 256 + at(2)
+		for c = 1, 4 do
+			local v = n // 64 ^ (4 - c) % 64 + 1
+			table.insert(out, if i + c - 1 <= size then string.sub(LETTERS, v, v) else "=")
+		end
+	end
+	return table.concat(out)
+end
+
 type Client = any
 local clients: { [string]: Client } = {}
 local replicator = Replicator.new(function(id, kind, payload)
@@ -38,9 +52,12 @@ local replicator = Replicator.new(function(id, kind, payload)
 	if not c then return end
 	if kind == "states" then c.world:addLooks(payload)
 	elseif kind == "chunk" then
-		c.world:addChunk(payload.x, payload.z, payload.s)
+		c.world:addChunk(payload.x, payload.z, payload.s, payload.low, payload.floor)
 		for _, b in payload.changes do c.world:set(b[1], b[2], b[3], b[4]) end
 		c.chunks += 1
+	elseif kind == "deeper" then
+		c.world:addSections(payload.x, payload.z, payload.s, payload.low)
+		for _, b in payload.changes do c.world:set(b[1], b[2], b[3], b[4]) end
 	elseif kind == "unload" then c.world:removeChunk(payload[1], payload[2])
 	elseif kind == "block" then
 		c.world:set(payload[1], payload[2], payload[3], payload[4])
@@ -53,10 +70,13 @@ local replicator = Replicator.new(function(id, kind, payload)
 	elseif kind == "dig" then
 		c.digTicks = payload.ticks
 		c.digTold = os.clock()
+	elseif kind == "held" then c.held = payload.slot
 	elseif kind == "hotbar" then c.hotbar = payload.items
 	elseif kind == "health" then c.health = payload.health
 	elseif kind == "push" and c.state then c.state.velocity = { x = payload.v[1], y = payload.v[2], z = payload.v[3] }
 	elseif kind == "spawn" then c.entities[payload.e] = payload
+	elseif kind == "despawn" then c.gone[payload] = true
+	elseif kind == "time" then c.time = payload.time
 	elseif kind == "left" then print("LEFT", id, payload.reason) c.left = payload.reason
 	end
 end, 4)
@@ -64,7 +84,7 @@ end, 4)
 for i = 1, count do
 	local id = tostring(first + i - 1)
 	clients[id] = {
-		id = id, name = if count == 1 then "RobloxTester1" else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {},
+		id = id, name = if count == 1 then "RobloxTester1" else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
 		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, hotbar = {},
 	}
 end
@@ -89,7 +109,7 @@ task.spawn(function()
 				c.state = s
 				local p = s.position
 				push(c, { "move", p.x, p.y, p.z, c.yaw, c.pitch, (if s.onGround then 1 else 0) + (if c.sprint then 4 else 0) + (if s.blocked then 8 else 0) })
-				replicator:moved(c.id, p.x, p.z)
+				replicator:moved(c.id, p.x, p.y, p.z)
 			end
 		end
 		nextTick += 0.05
@@ -133,25 +153,24 @@ local function look(c: Client): any
 end
 
 local me = clients[tostring(first)]
-if process.args[6] then -- "view <file>": how much there is to draw, and the shapes themselves
+if process.args[6] then -- "save <file>": the world around the player, to look at drawing without a server
 	wait("the whole view arrived", 40, function() return me.chunks >= 81 and me.state.position end)
-	local Mesher = require("../src/shared/Mesher")
-	local all, blocks, longest, sections, t = {}, 0, 0, 0, os.clock()
-	for _, chunk in me.world.chunks do
-		for sy, section in chunk.sections do
-			local p = me.state.position
-			if not Mesher.wanted(me.world, chunk.x, sy, chunk.z, p.x // 16, p.y // 16, p.z // 16) then continue end
-			local one = os.clock()
-			local pieces = Mesher.build(me.world, chunk.x, sy, chunk.z)
-			longest = math.max(longest, os.clock() - one)
-			sections += 1
-			for _, p in pieces do
-				table.insert(all, { chunk.x * 16 + p[1], sy * 16 + p[2], chunk.z * 16 + p[3], chunk.x * 16 + p[4], sy * 16 + p[5], chunk.z * 16 + p[6], p[7], p[8] })
-			end
+	task.wait(tonumber(process.args[7] or 0)) -- for changing things from the console
+	local states, chunks = {}, {}
+	for _, s in replicator.looks do
+		for id, look in s do states[id] = look end
+	end
+	for _, world in replicator.chunks do
+		for _, chunk in world do
+			local changes = {}
+			for _, b in chunk.changes do table.insert(changes, b) end
+			local sections = {}
+			for _, s in chunk.sections do table.insert(sections, { y = s.y, p = s.p, d = base64(s.d) }) end
+			table.insert(chunks, { x = chunk.x, z = chunk.z, f = chunk.floor, s = sections, changes = changes })
 		end
 	end
-	print(string.format("VIEW chunks=%d sections=%d parts=%d mesh=%.0fms worst section=%.1fms KB received=%.0f", me.chunks, sections, #all, (os.clock() - t) * 1000, longest * 1000, bytesIn / 1024))
-	require("@lune/fs").writeFile(process.args[6], serde.encode("json", { at = me.state.position, pieces = all }))
+	require("@lune/fs").writeFile(process.args[6], serde.encode("json", { at = me.state.position, states = states, chunks = chunks }))
+	print(`SAVED {#chunks} chunks, {bytesIn // 1024} KB received`)
 	count = 0
 end
 wait("everyone is in the world", 25, function()
@@ -178,6 +197,7 @@ elseif count == 1 then
 	console(`give {mc} stone 64`)
 	wait("moved to the start by the server", 10, function() return me.teleports > moved and me.state.onGround end)
 	wait("got the stone the test gave us", 10, function() return me.hotbar[1] and me.hotbar[1][1] == "stone" end)
+	push(me, { "slot", 0 }) -- Minecraft remembers the one from last time
 	local teleports = me.teleports
 	local start = me.state.position
 	me.forward, me.sprint = 1, true
@@ -238,6 +258,30 @@ elseif count == 1 then
 	p = me.state.position
 	print(string.format("FINAL %.4f %.4f %.4f", p.x, p.y, p.z))
 	task.wait(1)
+	console(`execute at {mc} run summon cow ~1 ~ ~1 \{NoAI:1b,Health:1f,CustomName:"Target"\}`)
+	local target: number? = nil
+	wait("sees the cow to hit", 5, function()
+		for id, e in me.entities do if e.k == "cow" and math.abs(e.at[1] - p.x - 1) < 0.01 and math.abs(e.at[3] - p.z - 1) < 0.01 then target = id end end
+		return target
+	end)
+	assert(me.entities[target].wide == 0.9 and math.abs(me.entities[target].tall - 1.4) < 0.01, "a cow's size")
+	push(me, { "hit", target })
+	wait("hit it, and it's gone", 4, function() return me.gone[target] end)
+	console(`item replace entity {mc} hotbar.1 with golden_apple 2`)
+	wait("got something to eat", 5, function() return me.hotbar[2] and me.hotbar[2][1] == "golden_apple" and me.hotbar[2][4] == 1 end)
+	push(me, { "slot", 1 })
+	push(me, { "item" })
+	wait("ate one", 4, function() return me.hotbar[2][2] == 1 end)
+	push(me, { "release" })
+	push(me, { "drop", 0 })
+	wait("dropped the other", 3, function() return me.hotbar[2][1] == nil end)
+	push(me, { "slot", 0 })
+	push(me, { "swap" })
+	wait("stone to the other hand", 3, function() return me.hotbar[1][1] == nil end)
+	push(me, { "swap" })
+	wait("and back", 3, function() return me.hotbar[1][1] == "stone" end)
+	assert(me.time and me.held, "told the time of day and the slot in hand")
+	console("effect clear " .. mc) -- the apple's
 	console(`damage {mc} 6`)
 	wait("got hurt", 5, function() return me.health == 14 end)
 	console("kill " .. mc)
@@ -269,7 +313,19 @@ else
 		if c.left then gone += 1 end
 		fixed += c.teleports - 1
 	end
-	print(string.format("LOAD players=%d requests/s=%.1f KB/s=%.0f slowest=%.0fms kicked=%d corrections=%d", count, requests / took, bytesIn / 1024 / took, slowest * 1000, gone, fixed))
+	local had, all = 0, 0 -- how much of the chunks they have was worth sending
+	for _, v in replicator.viewers do
+		for at, low in v.chunks do
+			local chunk = (replicator.chunks[v.world] or {})[at]
+			if chunk then
+				for _, part in chunk.sections do
+					all += buffer.len(part.d)
+					if part.y >= low then had += buffer.len(part.d) end
+				end
+			end
+		end
+	end
+	print(string.format("LOAD players=%d requests/s=%.1f KB/s=%.0f slowest=%.0fms kicked=%d corrections=%d sent=%.0f%% of the land", count, requests / took, bytesIn / 1024 / took, slowest * 1000, gone, fixed, had / math.max(all, 1) * 100))
 end
 running = false
 task.wait(0.2)

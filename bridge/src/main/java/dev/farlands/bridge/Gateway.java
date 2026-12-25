@@ -189,14 +189,15 @@ public final class Gateway implements AutoCloseable {
             case "move" -> 6; // x, y, z, yaw, pitch, flags
             case "use" -> 7; // x, y, z, face, and where on the block (0-1 each)
             case "dig" -> 4; // x, y, z, face
-            case "slot", "teleported" -> 1;
-            case "undig", "respawn" -> 0;
+            case "slot", "teleported", "drop", "hit", "interact" -> 1;
+            case "undig", "respawn", "item", "release", "swap" -> 0;
             default -> throw new IllegalArgumentException("Unknown input");
         };
         if (in.size() != numbers + 1) throw new IllegalArgumentException("Wrong input length");
         for (int i = 1; i <= numbers; i++) {
             double v = in.get(i).getAsDouble();
-            if (!(Math.abs(v) <= 3.0e7)) throw new IllegalArgumentException("Number out of range");
+            boolean entity = in.get(0).getAsString().equals("hit") || in.get(0).getAsString().equals("interact");
+            if (!(Math.abs(v) <= (entity ? Integer.MAX_VALUE : 3.0e7))) throw new IllegalArgumentException("Number out of range");
         }
         if ((numbers == 7 || numbers == 4) && (in.get(4).getAsInt() < 0 || in.get(4).getAsInt() > 5)) throw new IllegalArgumentException("Bad face");
         if (in.get(0).getAsString().equals("slot") && (in.get(1).getAsInt() < 0 || in.get(1).getAsInt() > 8)) throw new IllegalArgumentException("Bad slot");

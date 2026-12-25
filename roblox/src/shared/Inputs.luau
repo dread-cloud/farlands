@@ -4,7 +4,7 @@
 local Inputs = {}
 Inputs.MAX = 40 -- in one message
 
-local COUNT: { [string]: number } = { move = 6, use = 7, dig = 4, undig = 0, slot = 1, teleported = 1, respawn = 0 }
+local COUNT: { [string]: number } = { move = 6, use = 7, dig = 4, undig = 0, slot = 1, teleported = 1, respawn = 0, hit = 1, interact = 1, item = 0, release = 0, drop = 1, swap = 0 }
 
 local function whole(n: number, low: number, high: number): boolean
 	return n % 1 == 0 and n >= low and n <= high
@@ -19,7 +19,7 @@ function Inputs.check(input: any): { any }?
 	local copy: { any } = { kind }
 	for i = 2, count + 1 do
 		local n = input[i]
-		if type(n) ~= "number" or n ~= n or math.abs(n) > 3e7 then return nil end
+		if type(n) ~= "number" or n ~= n or math.abs(n) > (if kind == "hit" or kind == "interact" then 2 ^ 31 else 3e7) then return nil end
 		copy[i] = n
 	end
 	if kind == "move" and not whole(copy[7], 0, 15) then return nil end
@@ -27,6 +27,8 @@ function Inputs.check(input: any): { any }?
 		if not (whole(copy[2], -3e7, 3e7) and whole(copy[3], -3e7, 3e7) and whole(copy[4], -3e7, 3e7) and whole(copy[5], 0, 5)) then return nil end
 	end
 	if kind == "slot" and not whole(copy[2], 0, 8) then return nil end
+	if (kind == "hit" or kind == "interact") and not whole(copy[2], 0, 2 ^ 31 - 1) then return nil end
+	if kind == "drop" and not whole(copy[2], 0, 1) then return nil end
 	if kind == "teleported" and not whole(copy[2], 0, 3e7) then return nil end
 	return copy
 end

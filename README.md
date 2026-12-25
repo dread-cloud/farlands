@@ -4,9 +4,10 @@ Lets people on Roblox join a Minecraft Java server and play on it with everyone 
 what Geyser and Floodgate do for Bedrock: Roblox players are real players on the server, with their own
 name, inventory and permissions, and Java players see them walk, build and break.
 
-**Status: first milestone.** Roblox players can join, walk, jump, swim, break and place blocks, use the
-hotbar, take damage and respawn, and see other players and mobs. Not there yet: inventory and chest
-screens, crafting, fighting, chat, sounds and textures (blocks are plain colours).
+**Status: early.** Roblox players can join, walk, jump, swim, break and place blocks, hit mobs and
+players, eat and use items, drop and swap them, take damage and respawn. Not there yet: inventory and
+chest screens, crafting, chat, sounds, and proper models for mobs and players (they are plain boxes).
+The Roblox side is tested in a pretend Roblox only, not yet on real devices.
 
 | | |
 | --- | --- |
@@ -36,6 +37,37 @@ More: [docs/spec.md](docs/spec.md) and [docs/protocol.md](docs/protocol.md).
    requests and add a local secret named `FarlandsSecret` with the plugin's secret as its value.
 4. Press Play.
 
+## Controls
+
+Moving and looking around are Roblox's own. The rest is laid out like Minecraft Bedrock.
+
+| | Keyboard and mouse | Gamepad | Touch |
+| --- | --- | --- | --- |
+| Break, hit | Left click | RT | Hold; tap to hit |
+| Place, use, eat | Right click | LT | Tap; hold to eat |
+| Jump | Space | A | ▲ |
+| Sneak | Shift | B or right stick click (switches) | ▼ (switches) |
+| Sprint | Double-tap W, or Ctrl | Left stick click | Push the stick all the way |
+| Hotbar | 1 to 9, wheel | LB, RB | Tap a slot |
+| Drop | Q (Ctrl+Q: all) | D-pad down | Hold a slot |
+| Swap hands | F | | |
+
+## Textures
+
+This repository has none, so blocks are plain colours until you make them from your own copy of the game
+or from a resource pack (a folder or zip) you may use:
+
+```
+python3 scripts/textures.py <minecraft 26.3 client jar or folder> [resource pack ...]
+```
+
+It needs Pillow (`pip install pillow`) and writes to `roblox/assets/`, which git ignores; then build the
+place again. **Minecraft's own textures belong to Mojang: use them to test in private, and never publish a
+place or commit files with them in it.**
+
+For a published game with textures, turn on **Allow Mesh / Image APIs** in the game's settings, under
+Security. Without it the game falls back to plain colours.
+
 ## Publish it
 
 - The plugin listens on this computer only (`127.0.0.1:8790`). Put a reverse proxy or a tunnel with an
@@ -58,11 +90,19 @@ Minecraft's [usage guidelines](https://www.minecraft.net/en-us/usage-guidelines)
 in people "who have a genuine paid-for version of Minecraft". Roblox players usually don't have one, and
 this project doesn't check. Use it privately for testing until that's settled.
 
+## Keeping it fast
+
+- Make the land in advance: `chunky` or a similar plugin, or a border around land that's already there.
+  Making new land is by far the most work for the server; Roblox players walking through existing land
+  cost it about as much as Java players.
+- Each player's game lowers its own view distance when it stutters, and raises it again later.
+
 ## Tests
 
 ```
 ./gradlew test                                   # the plugin's core
 lune run roblox/tests/unit                       # the game's shared code
+rojo build -o Farlands.rbxlx && lune run roblox/tests/client Farlands.rbxlx   # the player's side, in a pretend Roblox
 lune run roblox/tests/play <url> <secret> <first user id> <players> <seconds>   # against a running server
 ```
 

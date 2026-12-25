@@ -9,7 +9,8 @@ local Aim = {}
 Aim.STEP = { [0] = { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { -1, 0, 0 }, { 1, 0, 0 } }
 local LOW = { 4, 0, 2 } -- the face hit when moving up x, y, z
 
-local function hitBox(o: { number }, d: { number }, b: { number }, limit: number): (number?, number)
+-- How far along until the box is hit, and which face
+function Aim.box(o: { number }, d: { number }, b: { number }, limit: number): (number?, number)
 	local near, far, face = 0, limit, -1
 	for i = 1, 3 do
 		if math.abs(d[i]) < 1e-9 then
@@ -27,6 +28,20 @@ local function hitBox(o: { number }, d: { number }, b: { number }, limit: number
 		end
 	end
 	return if face < 0 then nil else near, face
+end
+
+-- Blocks that do something when clicked, so a click doesn't also use what's in your hand
+local ANSWERS = {
+	"door$", "gate$", "button$", "^lever$", "chest$", "^barrel$", "furnace$", "^smoker$", "_table$", "anvil$", "_bed$", "shulker_box$", "sign$",
+	"^loom$", "^grindstone$", "^stonecutter$", "^hopper$", "^dispenser$", "^dropper$", "^crafter$", "^lectern$", "^bell$", "^repeater$", "^comparator$",
+	"^note_block$", "^jukebox$", "^brewing_stand$", "^beacon$", "cake$", "^daylight_detector$", "^respawn_anchor$", "^flower_pot$", "^potted_",
+}
+function Aim.answers(name: string): boolean
+	if name == "iron_door" or name == "iron_trapdoor" then return false end
+	for _, pattern in ANSWERS do
+		if string.find(name, pattern) then return true end
+	end
+	return false
 end
 
 -- `direction` must have length 1.
@@ -47,7 +62,7 @@ function Aim.find(world: World.World, origin: { number }, direction: { number },
 			if not look.fluid or #look.solid > 0 then
 				local best: number?, bestFace: number = nil, -1
 				for _, b in look.seen do
-					local hit, face = hitBox(origin, direction, {
+					local hit, face = Aim.box(origin, direction, {
 						cell[1] + b[1], cell[2] + b[2], cell[3] + b[3], cell[1] + b[4], cell[2] + b[5], cell[3] + b[6],
 					}, reach)
 					if hit and (not best or hit < best) then best, bestFace = hit, face end

@@ -131,7 +131,6 @@ public final class Host {
         tell(player, "left", e, true);
     }
 
-    /** @param sections block states per section from {@code minSection} up; null means all air */
     /**
      * True if this Roblox server already has the chunk through another player, who keeps it up to date. Then this
      * player is added to it and there's no need to unpack their copy: a crowd in one place costs one chunk, not fifty.
@@ -141,6 +140,7 @@ public final class Host {
         return c != null && c.viewers.add(player); // already a viewer: the server is sending it again for a reason
     }
 
+    /** @param sections block states per section from {@code minSection} up; null means all air */
     public synchronized void chunk(String player, ChunkKey key, int minSection, int[][] sections) {
         Chunk c = chunks.computeIfAbsent(key, k -> new Chunk());
         boolean first = c.viewers.isEmpty();
@@ -149,7 +149,8 @@ public final class Host {
         c.minSection = minSection;
         c.sections = sections;
         StringBuilder out = new StringBuilder("{\"t\":\"chunk\",\"w\":").append(quote(key.world()))
-                .append(",\"x\":").append(key.x()).append(",\"z\":").append(key.z()).append(",\"s\":[");
+                .append(",\"x\":").append(key.x()).append(",\"z\":").append(key.z())
+                .append(",\"f\":").append(minSection + floor(sections)).append(",\"s\":[");
         boolean any = false;
         for (int i = 0; i < sections.length; i++) {
             if (sections[i] == null) continue;
@@ -159,6 +160,22 @@ public final class Host {
             any = true;
         }
         outbox.add(key, out.append("]}").toString());
+    }
+
+    /** The section with the lowest ground open to the sky. Below it is only caves: Roblox sends those to players who go there. */
+    private int floor(int[][] sections) {
+        boolean[] covered = new boolean[256];
+        int left = 256, lowest = 0;
+        for (int i = sections.length - 1; i >= 0; i--) {
+            if (sections[i] == null) continue;
+            lowest = i;
+            for (int at = Sections.SIZE - 1; at >= 0; at--) {
+                if (covered[at & 255] || !catalog.hides(sections[i][at])) continue;
+                covered[at & 255] = true;
+                if (--left == 0) return i;
+            }
+        }
+        return lowest;
     }
 
     public synchronized void unload(String player, ChunkKey key) {
@@ -181,7 +198,7 @@ public final class Host {
         outbox.add(null, "{\"t\":\"block\",\"w\":" + quote(world) + ",\"b\":[" + x + "," + y + "," + z + "," + state + "]}");
     }
 
-    public synchronized void spawn(String player, String world, int entity, String type, String name, Spot at) {
+    public synchronized void spawn(String player, String world, int entity, String type, String name, float width, float height, Spot at) {
         Entity e = entities.computeIfAbsent(entity, k -> new Entity());
         boolean first = e.viewers.isEmpty();
         e.viewers.put(player, at);
@@ -192,6 +209,8 @@ public final class Host {
         o.addProperty("e", entity);
         o.addProperty("k", type);
         if (name != null) o.addProperty("n", name);
+        o.addProperty("wide", width);
+        o.addProperty("tall", height);
         outbox.add(null, o.toString());
     }
 

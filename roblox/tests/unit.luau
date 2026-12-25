@@ -2,9 +2,14 @@
 local Aim = require("../src/shared/Aim")
 local Bridge = require("../src/shared/Bridge")
 local Inputs = require("../src/shared/Inputs")
+local Icons = require("../src/shared/Icons")
 local Mesher = require("../src/shared/Mesher")
+local Models = require("../src/shared/Models")
 local Physics = require("../src/shared/Physics")
+local Pixels = require("../src/shared/Pixels")
+local Quality = require("../src/shared/Quality")
 local Replicator = require("../src/shared/Replicator")
+local Touch = require("../src/shared/Touch")
 local World = require("../src/shared/World")
 
 local passed = 0
@@ -193,12 +198,159 @@ r:event({ t = "teleport", p = "2", id = 1, at = { 8, 1, 8, 0, 0 } })
 r:step("2", 1)
 check("a late joiner gets earlier changes", log[#log][2] == "chunk" and #log[#log][3].changes == 1)
 kinds("2")
-r:moved("1", 80, 8)
+r:moved("1", 80, 1, 8)
 r:step("1", 10)
 check("walking loads ahead and drops behind", kinds("1") == "unload unload chunk chunk chunk chunk", "order")
 r:event({ t = "world", p = "3", w = "b", e = 3 })
 kinds("3")
 r:event({ t = "spawn", w = "a", e = 9, k = "cow", at = { 0, 0, 0, 0, 0 } })
 check("other worlds don't see it", kinds("3") == "")
+
+-- Depths: a chunk with ground in section 0 and two sections of rock below it
+local ROCK = { p = { 1 }, d = "gCAA" }
+local function rock(y: number): any return { y = y, p = ROCK.p, d = ROCK.d } end
+log = {}
+r = Replicator.new(function(player, kind, payload) table.insert(log, { player, kind, payload }) end, 4)
+r:event({ t = "states", s = LOOKS })
+r:event({ t = "chunk", w = "a", x = 0, z = 0, f = 5, s = { rock(1), rock(2), rock(4), rock(5) } })
+r:event({ t = "block", w = "a", b = { 1, 20, 1, 0 } })
+r:event({ t = "world", p = "1", w = "a", e = 1 })
+r:event({ t = "teleport", p = "1", id = 1, at = { 8, 140, 8, 0, 0 } })
+r:step("1", 10)
+local first = log[#log]
+check("the surface first", first[2] == "chunk" and #first[3].s == 2 and first[3].low == 4 and #first[3].changes == 0)
+local under = World.new()
+under:addLooks(LOOKS)
+under:addChunk(0, 0, first[3].s, first[3].low, first[3].floor)
+check("we know what we don't have", under:get(1, 70, 1) == 1 and under:get(1, 63, 1) == nil and under:get(1, 200, 1) == 0)
+check("floor is taken as told", under:floor(0, 0) == 5)
+r:event({ t = "block", w = "a", b = { 2, 20, 2, 0 } })
+r:step("1", 10)
+check("changes down there can wait", log[#log] == first)
+r:moved("1", 8, 90, 8)
+r:step("1", 10)
+local rest = log[#log]
+check("deeper parts when they go down", rest[2] == "deeper" and #rest[3].s == 1 and rest[3].s[1].y == 2 and #rest[3].changes == 0 and rest[3].low == 2)
+r:moved("1", 8, 60, 8)
+r:step("1", 10)
+rest = log[#log]
+check("with what changed there", rest[3].low == 0 and rest[3].s[1].y == 1 and #rest[3].changes == 2)
+under:addSections(0, 0, rest[3].s, rest[3].low)
+check("then it's known", under:get(1, 20, 1) == 1 and under:get(1, 5, 1) == 0)
+
+-- Touch
+local fingers = Touch.new()
+fingers:began("a", 100, 100, 0)
+fingers:moved("a", 105, 98)
+check("a tap", fingers:held(0.1) == nil and fingers:ended("a", 0.2) == 105)
+fingers:began("a", 100, 100, 1)
+fingers:moved("a", 160, 100)
+check("a drag never taps or mines", fingers:held(2) == nil and fingers:ended("a", 1.1) == nil)
+fingers:began("a", 100, 100, 3)
+check("a hold", fingers:held(3.1) == nil and fingers:held(3.35) == 100)
+fingers:moved("a", 300, 50)
+check("keeps mining as the finger moves", fingers:held(3.4) == 300)
+fingers:began("b", 10, 10, 3.5)
+check("a second finger can still tap", fingers:ended("b", 3.6) == 10 and fingers:held(3.6) == 300)
+check("lifting stops it", fingers:ended("a", 4) == nil and fingers:held(4) == nil)
+
+-- Quality
+local q = Quality.new(4)
+local function run2(fps: number, seconds: number) for _ = 1, fps * seconds do q:frame(1 / fps) end end
+run2(60, 30)
+check("full distance when it's smooth", q.reach == 4)
+run2(20, 5)
+check("less when it isn't", q.reach == 3)
+run2(20, 60)
+check("but never nothing", q.reach == Quality.LEAST)
+run2(60, 60)
+check("doesn't bounce back to what was too much", q.reach == 2)
+run2(60, 130)
+check("until much later", q.reach == 4)
+q:frame(30)
+check("a hidden window isn't a slow one", q.reach == 4 and q.bad == 0)
+
+-- Textures: a cube with a different texture on top, a pane of glass, a plant, and a two-pixel picture
+local function faces(top: string, side: string): { any }
+	local out = {}
+	for d = 0, 5 do table.insert(out, { d, if d == 1 then top else side, 0, 0, 16, 16, 0, d, if d == 1 then 0 else -1 }) end
+	return out
+end
+local data = {
+	-- red and half see-through green, side by side: palette, then one byte per two pixels
+	textures = { ["block/two"] = { 2, 2, 1, 2, "/wAA/wD/AIABAQ==" }, ["block/top"] = { 2, 2, 0, 2, "/////wD/AP8BAQ==" } },
+	models = {
+		{ p = "block/two", e = { { 0, 0, 0, 16, 16, 16, faces("block/top", "block/two") } } },
+		{ p = "block/two", e = { { 0, 0, 8, 16, 16, 8, { { 2, "block/two", 0, 0, 16, 16, 0, -1, -1 }, { 3, "block/two", 0, 0, 16, 16, 0, -1, -1 } } } } },
+		{ p = "block/two", e = { { 0, 0, 0, 16, 8, 16, faces("block/two", "block/two") } } },
+	},
+	blocks = {
+		stone = { v = { { {}, { { 1, 0, 0, 0, 1 } } } } },
+		poppy = { v = { { {}, { { 2, 0, 0, 0, 1 } } } } },
+		oak_stairs = { v = { { { half = "top" }, { { 3, 180, 0, 0, 1 } } }, { { half = "bottom" }, { { 3, 0, 90, 0, 1 } } } } },
+	},
+	items = { stick = { l = { "block/two" }, t = {} }, stone = { b = 1 } },
+}
+local models, pixels = Models.new(data), Pixels.new(data.textures)
+local function bounds(quads: { any }): (number, number)
+	local low, high = math.huge, -math.huge
+	for _, quad in quads do
+		for i = 2, 11, 3 do low, high = math.min(low, quad.at[i]), math.max(high, quad.at[i]) end
+	end
+	return low, high
+end
+local function look(name: string, state: string?): any return { name = name, properties = state, color = 0, solid = { { 0, 0, 0, 1, 1, 1 } }, seen = { { 0, 0, 0, 1, 1, 1 } }, opaque = true } end
+local cube = Models.pick(models:shape(look("stone")), 1, 2, 3)
+check("a cube has six sides", #cube == 6)
+for _, quad in cube do -- counterclockwise from outside: the corners' own direction must be the face's
+	local a, n = quad.at, {}
+	for i = 1, 3 do
+		local j, k = i % 3 + 1, (i + 1) % 3 + 1
+		n[i] = (a[3 + j] - a[j]) * (a[6 + k] - a[k]) - (a[3 + k] - a[k]) * (a[6 + j] - a[j])
+	end
+	local step = Models.STEP[quad.facing]
+	check("each faces outwards", near(n[1], step[1]) and near(n[2], step[2]) and near(n[3], step[3]), quad.facing)
+end
+check("states choose the model", select(2, bounds(Models.pick(models:shape(look("oak_stairs", "half=bottom")), 0, 0, 0))) == 0.5
+	and bounds(Models.pick(models:shape(look("oak_stairs", "half=top")), 0, 0, 0)) == 0.5)
+check("a sheet is one face seen from both sides", (function()
+	local p = Models.pick(models:shape(look("poppy")), 0, 0, 0)
+	return #p == 1 and p[1].layer == 4
+end)())
+check("a block we have no picture of is still drawn", #Models.pick(models:shape(look("mystery")), 0, 0, 0) == 6)
+local two = pixels:image("block/two")
+check("reads a picture", two.width == 2 and buffer.readu8(two.data, 0) == 255 and buffer.readu8(two.data, 5) == 255 and buffer.readu8(two.data, 7) == 128)
+local cell = pixels:cell(models:cell("block/two", 0x0000FF, false), 16, 4)
+check("tints it", buffer.len(cell) == 24 * 24 * 4 and buffer.readu8(cell, 0) == 0 and buffer.readu8(cell, 3) == 255)
+check("and repeats its edge", buffer.readu32(cell, 0) == buffer.readu32(cell, (4 * 24 + 4) * 4) and buffer.readu32(cell, 23 * 4) == buffer.readu32(cell, (4 * 24 + 19) * 4))
+
+local function count(world: any, cx: number, sy: number, cz: number): (number, number, number, number)
+	local out = Mesher.faces(world, models, cx, sy, cz)
+	return #out[1].quads, #out[2].quads, #out[3].quads, #out[4].quads
+end
+local plain = flat()
+local function total(...: number): number return (select(1, ...)) + (select(2, ...)) + (select(3, ...)) + (select(4, ...)) end
+check("only the outside of the ground", total(count(plain, 0, 0, 0)) == 512, total(count(plain, 0, 0, 0)))
+check("sides where the chunk next door hasn't come are left out", total(count(plain, 1, 0, 1)) == 512)
+plain:set(5, 1, 5, 1)
+check("a block on top adds four sides", total(count(plain, 0, 0, 0)) == 512 + 4)
+plain:set(5, 1, 5, 4)
+local _, _, water = count(plain, 0, 0, 0)
+check("water is see-through", water >= 1, water)
+local paused = 0
+Mesher.faces(plain, models, 0, 0, 0, function() paused += 1 end)
+check("stops to breathe", paused == 32, paused)
+
+-- Icons
+local icon = Icons.draw(models, pixels, "stick", nil) :: buffer
+check("a flat item's picture", buffer.readu8(icon, 0) == 255 and buffer.readu8(icon, 3) == 255)
+local solid = Icons.draw(models, pixels, "stone", look("stone")) :: buffer
+check("a block from its corner", buffer.readu8(solid, 3) == 0 and buffer.readu8(solid, (24 * 48 + 24) * 4 + 3) > 0)
+check("nothing for what we don't know", Icons.draw(models, pixels, "mystery", nil) == nil)
+
+-- The new inputs
+check("hit, eat, drop, swap", Inputs.check({ "hit", 2 ^ 31 - 1 }) and Inputs.check({ "item" }) and Inputs.check({ "drop", 1 }) and Inputs.check({ "swap" }))
+check("and not nonsense", not Inputs.check({ "hit", -1 }) and not Inputs.check({ "hit", 1.5 }) and not Inputs.check({ "drop", 2 }) and not Inputs.check({ "swap", 1 }))
+check("chests answer a click, stone doesn't", Aim.answers("ender_chest") and Aim.answers("oak_door") and not Aim.answers("iron_door") and not Aim.answers("stone"))
 
 print(`{passed} checks passed`)
