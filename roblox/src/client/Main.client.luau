@@ -21,6 +21,7 @@ local Ride = require(Shared.Ride)
 local World = require(Shared.World)
 local Boards = require(script.Parent.Boards)
 local Controls = require(script.Parent.Controls)
+local Effects = require(script.Parent.Effects)
 local Entities = require(script.Parent.Entities)
 local Figures = require(script.Parent.Figures)
 local Hud = require(script.Parent.Hud)
@@ -79,6 +80,7 @@ local sounds = Sounds.new(renderer)
 local maps = Maps.new(words)
 local signs = Signs.new(world, renderer, words)
 local entities = Entities.new(renderer, words, world.looks, function(at) sounds:play("step", at, 0.6) end, maps)
+local effects = Effects.new(world, renderer, entities)
 local pace: Physics.Pace = table.clone(Physics.USUAL)
 local mayFly, flying = false, false
 local walked = 0 -- since the last footstep
@@ -386,6 +388,7 @@ local on: { [string]: (any) -> () } = {
 		changes(c.changes)
 		signs:unload(c.x, c.z)
 		for _, s in c.signs or {} do signs:set(s) end
+		for _, b in c.beacons or {} do effects:beacon(b[1], b[2], b[3]) end
 		renderer:chunk(c.x, c.z)
 	end,
 	deeper = function(c)
@@ -415,11 +418,13 @@ local on: { [string]: (any) -> () } = {
 		local shown = world:get(b[1], b[2], b[3])
 		world:set(b[1], b[2], b[3], b[4])
 		if shown ~= b[4] then renderer:block(b[1], b[2], b[3]) end
+		if world:look(b[4]).name == "beacon" then effects:beacon(b[1], b[2], b[3]) end
 	end,
 	world = function(w)
 		table.clear(world.chunks)
 		table.clear(world.guesses)
 		renderer:clear()
+		effects:clear()
 		entities:clear()
 		signs:clear()
 		writer:hide()
@@ -520,6 +525,10 @@ local on: { [string]: (any) -> () } = {
 			people:hide()
 			window:close()
 			hud:say("You died", "Respawn")
+			if loading then -- they left without respawning last time: the server shows them no world until they do
+				loading = nil
+				Loading.hide()
+			end
 		elseif not gone then
 			hud:say(nil)
 		end
@@ -617,13 +626,27 @@ local on: { [string]: (any) -> () } = {
 		reason = l.reason
 		hud:say(words[reason] or "Disconnected", "Join again")
 	end,
-	spawn = function(e) entities:spawn(e) end,
+	spawn = function(e)
+		entities:spawn(e)
+		if e.k == "lightning_bolt" then
+			effects:bolt(e.at)
+			Sky.flash()
+		end
+	end,
+	puff = function(p) effects:told(p) end,
+	burst = function(b) effects:burst(b.at, b.l) end,
+	lid = function(l) effects:lid(math.floor(l.at[1]), math.floor(l.at[2]), math.floor(l.at[3]), l.n) end,
+	slide = function(s) effects:slide(math.floor(s.at[1]), math.floor(s.at[2]), math.floor(s.at[3]), s.d, s.out == 1) end,
+	crack = function(c)
+		if c.e ~= entities.me then effects:crack(c.e, c.at[1], c.at[2], c.at[3], c.n) end -- their own they see right away
+	end,
 	move = function(m) entities:move(m[1], m[2]) end,
 	despawn = function(id) entities:despawn(id) end,
 }
 
 local function stopDigging()
 	if dig then
+		effects:crack(-1, dig.x, dig.y, dig.z, -1)
 		dig = nil
 		send("undig")
 	end
@@ -645,8 +668,11 @@ local function digging(s: Physics.State, now: number)
 	if not ticks or ticks < 0 then return end -- not told yet, or it can't be broken
 	local part = if ticks == 0 then 1 else (now - dig.started) / (ticks * TICK)
 	hud:digging(part, controls.point)
+	effects:chip(dig.x, dig.y, dig.z, hit.state, hit.face)
+	effects:crack(-1, dig.x, dig.y, dig.z, if part >= 1 then -1 else math.floor(part * 10))
 	if part >= 1 then -- show it now; the server's answer follows
 		sounds:play(`block.{world:look(hit.state).name}.break`, { dig.x + 0.5, dig.y + 0.5, dig.z + 0.5 })
+		effects:smash(dig.x, dig.y, dig.z, hit.state)
 		world:guess(dig.x, dig.y, dig.z, 0, now + 2)
 		renderer:block(dig.x, dig.y, dig.z)
 		dig = nil
@@ -734,6 +760,8 @@ local function step(now: number)
 			end
 		end
 		local p = after.position
+		if after.sprint and after.onGround and not moves.sneak and not riding then effects:run(p.x, p.y, p.z) end
+		effects:tick(p.x, p.y, p.z)
 		if not riding then send("move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if moves.sneak then 2 else 0) + (if after.sprint then 4 else 0) + (if after.blocked then 8 else 0)) end
 		digging(after, now)
 		local power = if driven and driven.held then driven.power else 0
@@ -801,6 +829,7 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 		entities.drive = nil
 	end
 	entities:step(dt)
+	effects:step(dt)
 	if s then
 		local b = s.position
 		local x, y, z = before.x + (b.x - before.x) * part, before.y + (b.y - before.y) * part, before.z + (b.z - before.z) * part
@@ -882,6 +911,7 @@ local painter = renderer:start(data)
 if painter then
 	icons = IconSheet.new(painter.models, painter.pixels)
 	window.icons = icons
+	effects.painter = painter
 	boards.icons, people.icons = icons, icons
 	entities.icons = icons
 	if data and data.mobs then entities.bodies = Figures.new(painter, data, Renderer.STUDS) end

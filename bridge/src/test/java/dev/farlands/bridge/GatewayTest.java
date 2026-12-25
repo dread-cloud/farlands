@@ -135,6 +135,29 @@ class GatewayTest {
     }
 
     @Test
+    void whatHappensIsToldOnce() throws Exception {
+        sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        Host.Place at = new Host.Place(1, 2, 3);
+        for (int who = 0; who < 2; who++) {
+            com.google.gson.JsonObject e = new com.google.gson.JsonObject();
+            e.addProperty("n", "flame");
+            host.happens("flame here", "puff", "w", 1.23456, 2, 3, e);
+            host.crack("w", 5, at, 3);
+        }
+        String all = sync(2, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        assertEquals(1, all.split("\"t\":\"puff\"", -1).length - 1, all);
+        assertTrue(all.contains("\"at\":[1.23,2.0,3.0]"), all);
+        assertEquals(1, all.split("\"t\":\"crack\"", -1).length - 1, all);
+        for (int i = 0; i < 500; i++) host.happens("flame " + i, "puff", "w", i, 2, 3, new com.google.gson.JsonObject());
+        host.crack("w", 5, at, -1);
+        host.crack("w", 5, at, -1);
+        host.crack("w", 6, at, -1);
+        all = sync(3, 2, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        assertTrue(all.split("\"t\":\"puff\"", -1).length - 1 <= 60, "only so many at once");
+        assertEquals(1, all.split("\"n\":-1", -1).length - 1, "stopped once, and only who had started: " + all);
+    }
+
+    @Test
     void recipesAreSentOnce() throws Exception {
         sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
         host.recipes("1", java.util.Map.of(5, "{\"o\":1}"), List.of(), true);
@@ -165,13 +188,14 @@ class GatewayTest {
         int[][] sections = {null, new int[4096]};
         sections[1][0] = 7;
         assertFalse(host.shares("1", key));
-        host.chunk("1", key, 0, sections, java.util.Map.of());
+        host.chunk("1", key, 0, sections, java.util.Map.of(), java.util.List.of(new Host.Place(1, 2, 3)));
         assertTrue(host.shares("2", key));
         assertFalse(host.shares("2", key), "sent again to someone who has it: must be read");
         String first = sync(2, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
         assertEquals(1, first.split("\"t\":\"chunk\"", -1).length - 1);
         assertTrue(first.indexOf("block7") > 0 && first.indexOf("block7") < first.indexOf("\"t\":\"chunk\""), "described before it's used");
         assertTrue(first.contains("\"f\":1,"), "the lowest ground open to the sky");
+        assertTrue(first.contains("\"l\":[[1,2,3]]"), "where its beacons are");
         long seq = JsonParser.parseString(first).getAsJsonObject().get("seq").getAsLong();
         host.unload("1", key);
         assertFalse(sync(3, seq, "[" + player(1, "[]") + "," + player(2, "[]") + "]").contains("unload"), "someone still sees it");

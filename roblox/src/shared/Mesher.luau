@@ -54,6 +54,11 @@ function Mesher.faces(world: World.World, models: Models.Models, cx: number, sy:
 		end
 	end
 
+	for _, h in world.hidden do
+		local x, y, z = h[1] - ox, h[2] - oy, h[3] - oz
+		if x >= -1 and x <= 16 and y >= -1 and y <= 16 and z >= -1 and z <= 16 then buffer.writeu16(near, ((y + 1) * UP + (z + 1) * DEEP + x + 1) * 2, 0) end
+	end
+
 	-- Which of those hide what's behind them
 	local solid = buffer.create(18 * 18 * 18)
 	local looks: { [number]: World.Look } = {}
@@ -130,6 +135,16 @@ function Mesher.build(world: World.World, cx: number, sy: number, cz: number): {
 	if not section then return {} end
 	local pieces: { Piece } = {}
 	local ox, oy, oz = cx * 16, sy * 16, cz * 16
+	for _, h in world.hidden do
+		local x, y, z = h[1] - ox, h[2] - oy, h[3] - oz
+		if x >= 0 and x < 16 and y >= 0 and y < 16 and z >= 0 and z < 16 then
+			if section == chunk.sections[sy] then
+				section = buffer.create(4096 * 2)
+				buffer.copy(section, 0, chunk.sections[sy])
+			end
+			buffer.writeu16(section, (y * 256 + z * 16 + x) * 2, 0)
+		end
+	end
 
 	local opaqueCache: { [number]: boolean } = {}
 	local function isOpaque(state: number): boolean

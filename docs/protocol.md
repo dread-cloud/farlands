@@ -78,7 +78,7 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | Event | |
 | --- | --- |
 | `states` `s:{id:look}` | What block states look like, once each, before they're first used. `n` name, `c` colour, `o` hides what's behind it, `r` can be built over, `f` fluid, `b` collision, `sl`, `sp`, `j`, `bo` how slippery, slowing, low-jumping and bouncy it is, if it's special, `s` outline if different, `p` properties (`axis=y,...`), `air` |
-| `chunk` `w,x,z,f,s,n?` | World and chunk position; `s` lists the sections that aren't all air. `f` is the section with the lowest ground open to the sky; below it is only caves. `n`: its signs, as in `sign` |
+| `chunk` `w,x,z,f,s,n?,l?` | World and chunk position; `s` lists the sections that aren't all air. `f` is the section with the lowest ground open to the sky; below it is only caves. `n`: its signs, as in `sign`. `l`: where its beacons are |
 | `sign` `w,s:[x,y,z,front,back]` | What a sign says now. Each side is 0 if it's empty, or `x` its four lines, `c` the colour, `g` the colour around letters that glow, `s` colours within the text (below) |
 | `paints` `c` | The colours of maps, once, for numbers 4 and up |
 | `map` `i,at,d` or `i,c` | Part of map `i` changed: `at` is x, y, width, height, `d` a byte for each point, compressed (raw deflate, base64). Or its markers `c`: `[kind,x,z,turned,name?]` |
@@ -86,9 +86,14 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
 | `spawn` `w,e,k,n?,u?,x?,wide,tall,at` | `x`: it pushes others away, 2 only from above. Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch; the yaw is its head's, if it has one. `u`: the Roblox user, if it's one |
-| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, or how its team writes it, `y` the colours in that, `m` what's under it: `[score,what it counts]`, `q` who sees it: `[1 nobody 2 only the team 3 only others,team]`, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims 4 sits 5 glides, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `u` which hand is busy, with a bow, a shield or food: 1 right 2 left, `r` how far what's in a frame is turned, 0 to 7, `i` the item it is: `[name,block,map?]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
+| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, or how its team writes it, `y` the colours in that, `m` what's under it: `[score,what it counts]`, `q` who sees it: `[1 nobody 2 only the team 3 only others,team]`, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims 4 sits 5 glides, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `f` burns, `g` glows, `x` colours of what drifts around it, `u` which hand is busy, with a bow, a shield or food: 1 right 2 left, `r` how far what's in a frame is turned, 0 to 7, `i` the item it is: `[name,block,map?]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
 | `act` `e,a` | It swung its arm (1), got hurt (2), died (3), was hit where it hurts (4) or by something enchanted (5) |
 | `sound` `w,n,at,v,r` | Minecraft's name for a sound, where, how loud, how high |
+| `puff` `w,at,n,c,o?,s?,d?,b?,i?` | Particles, by Minecraft's name `n`: `c` of them, up to `o` (x, y, z) away from there, flying apart at up to `s` blocks per 1/20 s. If `c` is 0 it's one, and `o` is which way it goes. `d` colour, `b` the block or `i` the item it's a piece of |
+| `burst` `w,at,l` | A firework goes off: `[shape 0-4,[colours],[colours they fade to],trail,twinkle]` each |
+| `lid` `w,at,n` | So many people are looking into the chest or shulker box there; 0 closes it |
+| `slide` `w,at,d,out?` | The piston there pushes (`out`) or pulls towards direction `d` (0 down, 1 up, 2 north, 3 south, 4 west, 5 east). The blocks themselves follow as `block` |
+| `crack` `w,e,at,n` | Entity `e` is breaking that block: 0 to 9, or -1 for not any more |
 | `move` `e,at` and `despawn` `e` | |
 | `world` `p,w,e,mode` | Which world the player is in, their own entity id, game mode. Forget everything from before |
 | `teleport` `p,id,at` | Put the player here, then confirm |
@@ -97,7 +102,7 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `time` `p,time` | Time of day, 0 to 23999. Keep your own clock going from there |
 | `push` `p,v,more?` | New velocity, blocks per 1/20 s. `more`: on top of what they have |
 | `health` `p,health,food` | |
-| `body` `p,...` | How they're doing, leaving out what's as usual: `most` health they can have (20), `extra` on top of it, `armor`, `air` left and how `cold` they are (0 to 1), `how` they suffer (`poison`, `wither`, `frozen`), `sick` with hunger, which `team` they're in, `swift` how many full hits a second (4), how far they reach: `hits` for entities (3), `digs` for blocks (4.5) |
+| `body` `p,...` | How they're doing, leaving out what's as usual: `most` health they can have (20), `extra` on top of it, `armor`, `air` left and how `cold` they are (0 to 1), `how` they suffer (`poison`, `wither`, `frozen`), `sick` with hunger, which `team` they're in, `swift` how many full hits a second (4), how far they reach: `hits` for entities (3), `digs` for blocks (4.5), `fire` 1 while they burn |
 | `cool` `p,i,ticks` | Items called `i` can't be used for so long |
 | `effects` `p,l` | What they're under, each `[name,level,seconds or -1,1 if it's bad]` |
 | `bosses` `p,l,sky?` | Boss bars, each `[text,colours or 0,how full,colour,notches]`. `sky`: 1 darkens it, 2 brings fog |
@@ -152,7 +157,7 @@ Roblox compresses them itself.
 | `wrote` `ok` | Whether what they wrote on a sign or in a book passed Roblox's filter |
 | `word` `[number,text]` | A text that has passed Roblox's text filter |
 
-`stock` only goes to creative players. `sound` goes to those near enough to hear it, as `[name,at,v,r]`, and `act`
+`stock` only goes to creative players. `puff`, `lid`, `slide`, `burst` and `crack` go to those near enough to see them. `sound` goes to those near enough to hear it, as `[name,at,v,r]`, and `act`
 is `[e,a]`.
 
 Names, titles, books, lines under an item, server messages and kick messages can be written by players, so Roblox's rules say they

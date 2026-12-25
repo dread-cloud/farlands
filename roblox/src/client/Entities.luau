@@ -21,7 +21,7 @@ local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("The
 local STUDS = Renderer.STUDS
 
 -- See docs/protocol.md, `look`
-type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }?, r: number?, y: { number }?, q: { any }?, m: { any }?, u: number? }
+type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }?, r: number?, y: { number }?, q: { any }?, m: { any }?, u: number?, f: number?, g: number?, x: { number }? }
 type Figure = {
 	kind: string, model: Model, at: { number }, to: { number }, width: number, height: number, -- as Minecraft gives them
 	wide: number, tall: number, -- with its size taken into account
@@ -48,7 +48,7 @@ local OTHER = Color3.fromRGB(150, 150, 160)
 local UNTOUCHABLE: { [string]: boolean } = {}
 for _, kind in { "item", "experience_orb", "arrow", "spectral_arrow", "trident", "falling_block", "lightning_bolt", "text_display", "item_display", "block_display", "marker", "area_effect_cloud", "evoker_fangs", "snowball", "egg", "ender_pearl",
 	"eye_of_ender", "experience_bottle", "splash_potion", "lingering_potion", "small_fireball", "fishing_bobber", "firework_rocket", "llama_spit", "wind_charge", "breeze_wind_charge", "ominous_item_spawner" } do UNTOUCHABLE[kind] = true end
-local UNSEEN: { [string]: boolean } = { text_display = true, marker = true, interaction = true, area_effect_cloud = true }
+local UNSEEN: { [string]: boolean } = { lightning_bolt = true, text_display = true, marker = true, interaction = true, area_effect_cloud = true }
 local PICTURED: { [string]: boolean } = {} -- shown as the picture of an item
 for _, kind in { "item", "item_display", "snowball", "egg", "ender_pearl", "eye_of_ender", "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "ominous_item_spawner"} do PICTURED[kind] = true end
 
@@ -200,6 +200,37 @@ local function name(self: Entities, f: Figure)
 	if #text > 0 then label.Text = text end
 end
 
+-- Burning, and glowing so that it's seen through walls
+local function lights(f: Figure)
+	local feet, look = f.model.PrimaryPart, f.look
+	if not feet then return end
+	local fire = feet:FindFirstChild("Burns")
+	if look.f and not fire then
+		local new = Instance.new("ParticleEmitter")
+		new.Name = "Burns"
+		new.Texture = "rbxasset://textures/particles/fire_main.dds"
+		new.LightEmission, new.LightInfluence = 0.8, 0
+		new.Rate = math.clamp(18 * f.wide * f.tall, 8, 50)
+		new.Lifetime = NumberRange.new(0.5, 0.9)
+		new.Speed = NumberRange.new(f.tall * 1.1 * STUDS, f.tall * 1.6 * STUDS)
+		new.SpreadAngle = Vector2.new(14, 14)
+		new.Size = NumberSequence.new(f.wide * 0.9 * STUDS, 0.1)
+		new.Transparency = NumberSequence.new(0.2, 1)
+		new.Parent = feet
+	elseif fire and not look.f then fire:Destroy() end
+	local glow = f.model:FindFirstChild("Glows")
+	if look.g and not glow then
+		local new = Instance.new("Highlight")
+		new.Name = "Glows"
+		new.FillTransparency = 1
+		new.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		new.Adornee = f.model
+		new.Parent = f.model
+		glow = new
+	elseif glow and not look.g then glow:Destroy() end
+	if look.g and glow then (glow :: Highlight).OutlineColor = if look.y and look.y[3] then rgb(look.y[3]) else Color3.new(1, 1, 1) end -- its team's colour
+end
+
 -- The figure as it looks now. The model's own part is at its feet, and everything turns around that.
 local function build(self: Entities, f: Figure)
 	if FRAMES[f.kind] then return frame(self, f) end
@@ -305,6 +336,7 @@ function Entities.look(self: Entities, id: number, look: Look)
 	f.look = look
 	if not FRAMES[f.kind] then measure(f) end
 	if not same then build(self, f) else name(self, f) end
+	lights(f)
 end
 
 -- Little sparks where it was hit well

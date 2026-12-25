@@ -269,6 +269,8 @@ def main():
     items = {n: i for n in names("items") if (i := b.item(n))}
     b.texture("block/water_still", {}), b.texture("block/lava_still", {})
     shapes = b.mobs(mobs) if mobs else None
+    for i in range(10):
+        b.texture(f"block/destroy_stage_{i}", {})  # cracks in what's being broken
     data = json.dumps({**({"mobs": shapes} if shapes else {}), "textures": {k: v for k, v in b.textures.items() if v}, "models": b.models, "blocks": blocks, "items": items}, separators=(",", ":"))
     data = data.replace(".0,", ",").replace(".0]", "]")
 

@@ -152,6 +152,8 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	make("UIStroke", map, { Color = Theme.panel, Thickness = 6 })
 	local hurt = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.bad, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 0 })
 	local frost = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.sick.frozen, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 0 })
+	local fire = make("Frame", whole, { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.fromScale(1, 0.45), BackgroundColor3 = Theme.fire, BorderSizePixel = 0, Visible = false, ZIndex = 0 })
+	make("UIGradient", fire, { Rotation = 90, Transparency = NumberSequence.new(1, 0.3) })
 	local cover = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.dim, BackgroundTransparency = 0.25, BorderSizePixel = 0, Visible = false, Active = true, ZIndex = 5 })
 	local message = make("TextLabel", cover, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.new(0.8, 0, 0, 80), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 26, TextWrapped = true, TextColor3 = Theme.text, Text = "", ZIndex = 5 })
 	-- Modal frees the mouse while this button is showing
@@ -161,7 +163,7 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	local note = make("TextLabel", gui, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(0.8, 0, 0, 26), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 19, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
 	return setmetatable({
 		map = map, hung = nil :: any, now = { health = 20, food = 20 }, doing = {} :: any, riding = nil :: { number }?, screen = screen, xp = xpFill, level = level, title = title, sub = sub, line = line, titled = 0, lined = 0,
-		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, charge = charge, charged = charged, hurt = hurt, frost = frost, sneak = sneak,
+		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, charge = charge, charged = charged, hurt = hurt, frost = frost, fire = fire, sneak = sneak,
 		cover = cover, message = message, button = answer, note = note, noted = 0, named = 0, itemName = "", before = 20,
 	}, Hud)
 end
@@ -204,6 +206,7 @@ local function show(self: Hud)
 	f.text.Text = tostring(math.ceil(if ride then ride[1] else now.food))
 	f.thin.Visible = b.air ~= nil
 	f.line.Size = UDim2.fromScale(math.clamp(b.air or 1, 0, 1), 1)
+	self.fire.Visible = b.fire == 1
 	self.frost.BackgroundTransparency = 1 - (b.cold or 0) * 0.35
 end
 

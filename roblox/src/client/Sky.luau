@@ -58,4 +58,11 @@ function Sky.step()
 	Lighting.FogColor = mix(rgb(12, 14, 28), rgb(165, 200, 250), light)
 end
 
+-- Lightning lights everything up for a moment
+function Sky.flash()
+	Lighting.Brightness = 4
+	Lighting.OutdoorAmbient = rgb(200, 205, 225)
+	task.delay(0.12, Sky.step)
+end
+
 return Sky

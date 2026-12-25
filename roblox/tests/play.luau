@@ -17,7 +17,7 @@ local World = require("../src/shared/World")
 
 local url, secret = process.args[1], process.args[2]
 local first, count, seconds = tonumber(process.args[3] or 700000001) :: number, tonumber(process.args[4] or 1) :: number, tonumber(process.args[5] or 0) :: number
-local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move. 7: signs, books, maps and frames. 8: what's around the edges of the screen. 9: fighting
+local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move. 7: signs, books, maps and frames. 8: what's around the edges of the screen. 9: fighting. 10: what happens around them, with a second player next to them
 local SERVER = `lune-test-{os.time()}-{math.random(1e6, 9e6)}`
 local bytesIn, requests, slowest = 0, 0, 0
 
@@ -60,6 +60,7 @@ local replicator = Replicator.new(function(id, kind, payload)
 		c.world:addChunk(payload.x, payload.z, payload.s, payload.low, payload.floor)
 		for _, b in payload.changes do c.world:set(b[1], b[2], b[3], b[4]) end
 		for _, s in payload.signs do c.signs[`{s[1]} {s[2]} {s[3]}`] = s end
+		for _, b in payload.beacons or {} do c.beacons[`{b[1]} {b[2]} {b[3]}`] = true end
 		c.chunks += 1
 	elseif kind == "deeper" then
 		c.world:addSections(payload.x, payload.z, payload.s, payload.low)
@@ -143,6 +144,7 @@ local replicator = Replicator.new(function(id, kind, payload)
 	elseif kind == "body" or kind == "bosses" or kind == "side" or kind == "effects" or kind == "list" or kind == "feats" then c[kind] = payload
 	elseif kind == "cool" then c.cool = payload
 	elseif kind == "toast" then table.insert(c.toasts, payload)
+	elseif kind == "puff" or kind == "burst" or kind == "lid" or kind == "slide" or kind == "crack" then table.insert(c.seen, { kind, payload })
 	elseif kind == "despawn" then c.gone[payload] = true
 	elseif kind == "time" then c.time = payload.time
 	elseif kind == "commands" then c.commands = payload.list
@@ -150,12 +152,12 @@ local replicator = Replicator.new(function(id, kind, payload)
 	end
 end, 4)
 
-for i = 1, count do
-	local id = tostring(first + i - 1)
+for i = 1, if part == 10 then 2 else count do
+	local id = tostring(first + (i - 1) * (if part == 10 then 100 else 1))
 	clients[id] = {
-		id = id, name = if count == 1 then `RobloxTester{part}` else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
+		id = id, name = if count == 1 then `RobloxTester{part}{if i == 2 then "b" else ""}` else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
 		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, bag = Bag.new(), recipes = Recipes.new(), windows = 0,
-		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0, glides = 0, refused = 0, signs = {}, drawn = 0, toasts = {},
+		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0, glides = 0, refused = 0, signs = {}, drawn = 0, toasts = {}, seen = {}, beacons = {},
 	}
 end
 
@@ -289,6 +291,10 @@ if process.args[6] then -- "save <file>": the world around the player, to look a
 end
 wait("everyone is in the world", 25, function()
 	for _, c in clients do
+		if c.health == 0 then -- they died last time and left like that
+			c.health = nil
+			push(c, { "respawn" })
+		end
 		if not c.state or c.chunks < 9 or not (c.mount or c.state.onGround or c.state.fluid) then return false end
 	end
 	return true
@@ -550,6 +556,123 @@ elseif count == 1 then
 	console("team remove fl_red")
 	wait("the board is gone", 5, function() return not me.side.rows and not me.body.team end)
 	print("SHOWN")
+	elseif part == 10 then
+	-- What happens around them
+	local other = clients[tostring(first + 100)]
+	local function seen(kind: string, test: (any) -> boolean): number
+		local n = 0
+		for _, s in me.seen do if s[1] == kind and test(s[2]) then n += 1 end end
+		return n
+	end
+	local function once(what: string, kind: string, test: (any) -> boolean)
+		wait(what, 4, function() return seen(kind, test) > 0 end)
+		task.wait(0.15)
+		assert(seen(kind, test) == 1, `{what}, once: {seen(kind, test)}`)
+		me.seen = {}
+	end
+	local function around(at: { number }, x: number, y: number, z: number): boolean return math.abs(at[1] - x) < 0.6 and math.abs(at[2] - y) < 0.6 and math.abs(at[3] - z) < 0.6 end
+	console("clear " .. mc)
+	console(`gamemode survival +{other.name}`)
+	console(`clear +{other.name}`)
+	console(`tp +{other.name} {ox + 2.5} -60 0.5 0 0`)
+	wait("with someone next to them", 6, function() return other.state and math.abs(other.state.position.x - ox - 2.5) < 0.1 and math.abs(other.state.position.z - 0.5) < 0.1 end)
+	task.wait(0.5)
+	me.seen = {}
+	console(`particle flame {ox + 0.5} -58.5 4.5 0.25 0.5 0.25 0.02 12`)
+	once("sees flames", "puff", function(e) return e.n == "flame" and e.c == 12 and e.o[2] == 0.5 and e.s == 0.02 and around(e.at, ox + 0.5, -58.5, 4.5) end)
+	console(`particle block\{block_state:"minecraft:gravel"\} {ox + 0.5} -58.5 4.5 0.2 0.2 0.2 0 9`)
+	once("pieces of gravel", "puff", function(e) return e.n == "block" and me.world:look(e.b) ~= nil and me.world:look(e.b).name == "gravel" end)
+	console(`particle dust\{color:[1.0,0.0,0.0],scale:1.0\} {ox + 0.5} -58.5 4.5 0.2 0.2 0.2 0 3`)
+	once("red dust", "puff", function(e) return e.n == "dust" and e.d == 0xFF0000 end)
+
+	bx, by, bz = ox, -60, 3
+	open("chest[facing=north]", "chest")
+	once("a chest opens", "lid", function(e) return e.n == 1 and around(e.at, bx, by, bz) end)
+	close()
+	once("and shuts", "lid", function(e) return e.n == 0 end)
+	console(`setblock {bx} {by} {bz} air`)
+
+	console(`setblock {ox - 2} -60 4 sticky_piston[facing=east]`)
+	console(`setblock {ox - 1} -60 4 stone`)
+	task.wait(0.4)
+	me.seen = {}
+	console(`setblock {ox - 3} -60 4 redstone_block`)
+	once("a piston pushes", "slide", function(e) return e.d == 5 and e.out == 1 and around(e.at, ox - 2, -60, 4) end)
+	local function at(x: number, y: number, z: number): string
+		local l = me.world:look(me.world:get(x, y, z) or 0)
+		return if l then l.name else "air"
+	end
+	wait("and the block's one further", 3, function() return at(ox, -60, 4) == "stone" end)
+	console(`setblock {ox - 3} -60 4 air`)
+	once("and pulls", "slide", function(e) return e.d == 5 and not e.out end)
+	wait("which brings it back", 3, function() return at(ox - 1, -60, 4) == "stone" and at(ox, -60, 4) == "air" end)
+
+	console(`setblock {ox + 2} -60 2 oak_log`)
+	wait("there's a log", 4, function() return at(ox + 2, -60, 2) == "oak_log" end)
+	me.seen = {}
+	push(other, { "dig", ox + 2, -60, 2, 2 })
+	wait("which the other cracks", 4, function() return seen("crack", function(e) return e.n >= 2 and around(e.at, ox + 2, -60, 2) end) > 0 end)
+	wait("until it breaks", 5, function() return at(ox + 2, -60, 2) == "air" end)
+	task.wait(0.4)
+	local stage, whole = -1, nil
+	for _, s in me.seen do
+		if s[1] ~= "crack" then continue end
+		assert(s[2].n == -1 or s[2].n >= stage, "cracks only grow")
+		stage = s[2].n
+		whole = stage == -1
+	end
+	assert(whole, "and is no longer cracked")
+	once("into pieces", "puff", function(e) return e.n == "block" and e.c == 30 and me.world:look(e.b).name == "oak_log" end)
+
+	console(`summon firework_rocket {ox + 0.5} -58 12.5 \{LifeTime:4,FireworksItem:\{id:"minecraft:firework_rocket",count:1,components:\{"minecraft:fireworks":\{explosions:[\{shape:"star",colors:[I;16711680,65280],fade_colors:[I;255],has_trail:1b,has_twinkle:1b\}]\}\}\}\}`)
+	once("a firework", "burst", function(e) return serde.encode("json", e.l) == "[[2,[16711680,65280],[255],1,1]]" end)
+	console(`summon tnt {ox + 0.5} -60 22.5 \{fuse:2\}`)
+	wait("an explosion", 4, function() return seen("puff", function(e) return string.find(e.n, "^explosion") ~= nil end) > 0 end)
+	task.wait(0.2)
+	assert(seen("puff", function(e) return string.find(e.n, "^explosion") ~= nil end) == 1, "one")
+	console(`fill {ox - 5} -61 14 {ox + 5} -61 31 grass_block`)
+	console(`summon lightning_bolt {ox + 0.5} -60 25.5`)
+	wait("lightning", 4, function()
+		for _, e in me.entities do if e.k == "lightning_bolt" then return true end end
+		return false
+	end)
+
+	console(`summon cow {ox - 1.5} -60 5.5 \{NoAI:1b,Silent:1b,Glowing:1b,HasVisualFire:1b,PersistenceRequired:1b,Tags:["fl{part}"]\}`)
+	local cow
+	wait("a cow, burning and glowing", 4, function()
+		for id, e in me.entities do if e.k == "cow" and not me.gone[id] and me.looks[id] and me.looks[id].f == 1 and me.looks[id].g == 1 then cow = id end end
+		return cow
+	end)
+	console(`effect give @e[tag=fl{part}] speed 60`)
+	wait("with something drifting around it", 4, function() return me.looks[cow].x and #me.looks[cow].x == 1 end)
+	console(`data merge entity @e[tag=fl{part},limit=1] \{Glowing:0b,HasVisualFire:0b\}`)
+	console(`effect clear @e[tag=fl{part}]`)
+	wait("and no longer", 4, function() return not me.looks[cow].f and not me.looks[cow].g and not me.looks[cow].x end)
+
+	console(`effect give {mc} fire_resistance 30 0 true`)
+	console(`setblock {ox} -60 0 fire`)
+	wait("they're on fire", 4, function() return me.body and me.body.fire == 1 end)
+	console(`setblock {ox} -60 0 air`)
+	wait("for a while", 12, function() return not me.body.fire end)
+	console(`effect clear {mc}`)
+	console(`item replace entity {mc} weapon.offhand with totem_of_undying`)
+	task.wait(0.3)
+	me.seen = {}
+	console(`damage {mc} 100`)
+	once("a totem saves them", "puff", function(e) return e.n == "totem_of_undying" and around(e.at, ox + 0.5, -59.1, 0.5) end)
+	console(`effect clear {mc}`)
+	console(`effect give {mc} instant_health 1 5 true`)
+
+	console(`fill {ox - 4} -61 8 {ox - 2} -61 10 iron_block`)
+	console(`setblock {ox - 3} -60 9 beacon`)
+	wait("a beacon", 4, function() return at(ox - 3, -60, 9) == "beacon" end)
+	console(`tp +{other.name} {ox - 260} -60 0.5 0 0`) -- both far away, so it's sent again when they're back
+	go(-260, -60, 0.5)
+	wait("goes far away", 8, function() return me.world:get(ox - 3, -60, 9) == nil end)
+	me.beacons = {}
+	go(0.5, -60, 0.5)
+	wait("and it's still there afterwards", 8, function() return me.beacons[`{ox - 3} -60 9`] end)
+	print("SEEN")
 	elseif part == 9 then
 	-- Fighting
 	local json = function(v: any): string return serde.encode("json", v) end

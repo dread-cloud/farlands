@@ -9,7 +9,9 @@ eat and use items, carry things around, open chests and furnaces, craft, trade, 
 workstation, read and write books and signs, look at maps, wear armour, fight with swords, bows, shields and spears, ride whatever Minecraft lets you ride (boats, horses, camels, minecarts
 and more), glide with an elytra and boost it with rockets, press the buttons in plugins' menus, use commands, take damage and respawn. In creative mode they
 can fly and have the list of every item. They see
-boss bars, scoreboards, who's playing and their advancements. Not there yet: particles, most sounds and more: [the whole list](docs/spec.md#missing-for-parity).
+boss bars, scoreboards, who's playing and their advancements, particles, explosions, fireworks and lightning, blocks that crack
+as someone breaks them, chests that open and pistons that push. Not there yet: most sounds, many blocks' real shapes and more:
+[the whole list](docs/spec.md#missing-for-parity).
 
 **How it looks and sounds is a placeholder.** Mobs and players are plain boxes, whatever they wear, unless
 you add shapes for private testing, and the few sounds are the ones that come with Roblox.

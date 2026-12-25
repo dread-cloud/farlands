@@ -10,6 +10,7 @@ local Inflate = require("../src/shared/Inflate")
 local Mesher = require("../src/shared/Mesher")
 local Mobs = require("../src/shared/Mobs")
 local Models = require("../src/shared/Models")
+local Puffs = require("../src/shared/Puffs")
 local Physics = require("../src/shared/Physics")
 local Pixels = require("../src/shared/Pixels")
 local Quality = require("../src/shared/Quality")
@@ -594,6 +595,15 @@ r:event({ t = "sound", w = "a", n = "entity.cow.hurt", at = { 5, 1, 5 }, v = 1, 
 check("a sound is heard nearby only", string.find(told("1"), "sound:", 1, true) ~= nil)
 r:event({ t = "sound", w = "a", n = "entity.cow.hurt", at = { 5, 1, 5 }, v = 1, r = 1 })
 check("not far off", told("2") == "")
+r:event({ t = "states", s = { ["77"] = { n = "gravel", c = 1, b = 1 } } })
+r:event({ t = "puff", w = "a", n = "block", at = { 5, 1, 5 }, c = 30, b = 77 })
+heard = told("1")
+local described, shownAt = string.find(heard, "gravel", 1, true), string.find(heard, "puff:", 1, true)
+check("what a puff is made of is described first", described and shownAt and described < shownAt, heard)
+r:event({ t = "puff", w = "a", n = "block", at = { 5, 1, 5 }, c = 30, b = 77 })
+check("and only who's near sees it", not string.find(told("2"), "puff:", 1, true))
+r:event({ t = "burst", w = "a", at = { 100, 6, 5 }, l = {} })
+check("fireworks are seen from afar", string.find(told("2"), "burst:", 1, true) ~= nil)
 r:event({ t = "stock", i = { { 1, "stone", 1 } }, s = {} })
 check("the list of items is only for creative players", told("1") == "")
 r:event({ t = "able", p = "1", creative = true, may = true, flying = false, speed = 0.05 })
@@ -715,6 +725,28 @@ check("a sheet is one face seen from both sides", (function()
 	local p = Models.pick(models:shape(look("poppy")), 0, 0, 0)
 	return #p == 1 and p[1].layer == 4
 end)())
+do
+	local mystery = look("mystery")
+	local still, moves = models:lid(mystery, { 0, 1, 0 })
+	local s0, s1 = select(2, bounds(still)), nil
+	for _, q in moves do for i = 2, 12, 3 do s1 = math.min(s1 or 9, q.at[i]) end end
+	check("a chest opens in two", #still == 6 and #moves == 6 and math.abs(s0 - s1) < 1e-6 and s0 > 0.5 and s0 < 1, `{s0} {s1}`)
+	check("no picture of cracks, no cracks", models:cracks(mystery, 3) == nil)
+end
+do -- every particle Minecraft has
+	for name in string.gmatch("angry_villager block bubble sulfur_bubbles noxious_gas noxious_gas_cloud geyser geyser_base geyser_poof geyser_plume cloud copper_fire_flame crit damage_indicator dragon_breath dripping_lava falling_lava landing_lava dripping_water falling_water dust dust_color_transition effect elder_guardian enchanted_hit enchant end_rod entity_effect explosion_emitter explosion gust small_gust gust_emitter_large gust_emitter_small sonic_boom falling_dust firework fishing flame infested cherry_leaves pale_oak_leaves red_poplar_leaves orange_poplar_leaves yellow_poplar_leaves tinted_leaves sculk_soul sculk_charge sculk_charge_pop soul_fire_flame soul flash happy_villager composter heart instant_effect item vibration trail pause_mob_growth reset_mob_growth item_slime item_cobweb item_snowball large_smoke lava mycelium note poof portal rain smoke white_smoke sneeze spit squid_ink sweep_attack totem_of_undying underwater splash witch bubble_pop current_down bubble_column_up nautilus dolphin campfire_cosy_smoke campfire_signal_smoke dripping_honey falling_honey landing_honey falling_nectar falling_spore_blossom ash crimson_spore warped_spore spore_blossom_air dripping_obsidian_tear falling_obsidian_tear landing_obsidian_tear reverse_portal white_ash small_flame snowflake dripping_dripstone_lava falling_dripstone_lava dripping_dripstone_water falling_dripstone_water glow_squid_ink glow wax_on wax_off electric_spark scrape shriek egg_crack dust_plume trial_spawner_detection trial_spawner_detection_ominous vault_connection dust_pillar ominous_spawning raid_omen trial_omen block_crumble firefly sulfur_cube_goo", "[%w_]+") do
+		check(`knows what {name} looks like`, Puffs.known(name))
+	end
+	local function gives(name: string, properties: string?): { Puffs.Drift } return Puffs.block({ name = name, properties = properties } :: any) end
+	local wall = gives("wall_torch", "facing=east")[1]
+	check("a torch on a wall burns at its tip", wall.kind == "flame" and wall.x < 0.5 and wall.z == 0.5, wall.x)
+	check("a soul torch burns blue", gives("soul_torch")[1].kind == "soul_fire_flame")
+	check("not when it's out", #gives("redstone_torch", "lit=false") == 0 and #gives("campfire", "lit=false,facing=north") == 0 and #gives("furnace", "facing=north,lit=false") == 0)
+	local furnace = gives("furnace", "facing=north,lit=true")
+	check("a furnace smokes in front", #furnace == 2 and furnace[1].z < 0, furnace[1].z)
+	check("stone does nothing", #gives("stone") == 0)
+	check("a star and a face are drawn in points", #Puffs.SHAPES[2] == 50 and #Puffs.SHAPES[3] > 15)
+end
 check("a block we have no picture of is still drawn", #Models.pick(models:shape(look("mystery")), 0, 0, 0) == 6)
 local two = pixels:image("block/two")
 check("reads a picture", two.width == 2 and buffer.readu8(two.data, 0) == 255 and buffer.readu8(two.data, 5) == 255 and buffer.readu8(two.data, 7) == 128)

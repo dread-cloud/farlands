@@ -32,6 +32,7 @@ Theme.armor = Color3.fromRGB(176, 190, 214)
 Theme.air = Color3.fromRGB(98, 190, 255)
 Theme.mount = Color3.fromRGB(226, 122, 78) -- the health of what they ride
 Theme.sick = { poison = Color3.fromRGB(148, 170, 56), wither = Color3.fromRGB(78, 70, 82), frozen = Color3.fromRGB(150, 214, 240), hunger = Color3.fromRGB(150, 160, 74) }
+Theme.fire = Color3.fromRGB(255, 138, 40) -- over the bottom of the screen while they burn
 Theme.boss = {
 	pink = Color3.fromRGB(240, 120, 180), cyan = Color3.fromRGB(88, 180, 240), red = Color3.fromRGB(239, 91, 91), lime = Color3.fromRGB(126, 208, 105),
 	yellow = Color3.fromRGB(250, 214, 90), purple = Color3.fromRGB(170, 110, 240), white = Color3.fromRGB(240, 240, 240),

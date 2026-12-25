@@ -54,6 +54,7 @@ public final class Host {
 
     private static final long SAME_SOUND_NANOS = 150_000_000;
     private static final int MOST_SOUNDS = 40; // in that time
+    private static final int MOST_HAPPENINGS = 60; // the same for what's seen
     private static final int MAP = 128, PATCHES = 20;
 
     public final String id;
@@ -67,6 +68,8 @@ public final class Host {
     private final Map<Integer, String> recipes = new HashMap<>();
     private final Set<String> had = new HashSet<>();
     private final Map<String, Long> heard = new LinkedHashMap<>();
+    private final Map<String, Long> seen = new HashMap<>(); // see happens
+    private final Map<Integer, String> cracks = new HashMap<>();
     private long lastBatch = -1;
     private long acked;
     private boolean news; // see linger
@@ -209,8 +212,9 @@ public final class Host {
     /**
      * @param sections block states per section from {@code minSection} up; null means all air
      * @param signs what the signs in it say, as in {@link #sign}
+     * @param beacons where there are any, so that nobody has to look for them
      */
-    public synchronized void chunk(String player, ChunkKey key, int minSection, int[][] sections, Map<Place, String> signs) {
+    public synchronized void chunk(String player, ChunkKey key, int minSection, int[][] sections, Map<Place, String> signs, List<Place> beacons) {
         Chunk c = chunks.computeIfAbsent(key, k -> new Chunk());
         boolean first = c.viewers.isEmpty();
         c.viewers.add(player);
@@ -231,6 +235,7 @@ public final class Host {
         }
         out.append(']');
         if (!signs.isEmpty()) out.append(",\"n\":[").append(String.join(",", signs.values())).append(']');
+        if (!beacons.isEmpty()) out.append(",\"l\":[").append(beacons.stream().map(b -> "[" + b.x() + "," + b.y() + "," + b.z() + "]").collect(java.util.stream.Collectors.joining(","))).append(']');
         outbox.add(key, out.append('}').toString());
     }
 
@@ -389,6 +394,35 @@ public final class Host {
         if (heard.putIfAbsent(key, now) != null || heard.size() > MOST_SOUNDS) return;
         outbox.add(null, "{\"t\":\"sound\",\"w\":" + quote(world) + ",\"n\":" + quote(name) + ",\"at\":[" + Math.round(x * 10) / 10.0 + "," + Math.round(y * 10) / 10.0 + "," + Math.round(z * 10) / 10.0
                 + "],\"v\":" + Math.round(volume * 100) / 100.0 + ",\"r\":" + Math.round(pitch * 100) / 100.0 + "}");
+    }
+
+    /**
+     * Something to see at a place, for whoever is near it. Every player there is told by Minecraft; {@code key} is the
+     * same for all of them, so the Roblox server is told once.
+     */
+    public synchronized void happens(String key, String type, String world, double x, double y, double z, JsonObject e) {
+        long now = System.nanoTime();
+        seen.values().removeIf(t -> now - t > SAME_SOUND_NANOS);
+        if (seen.size() >= MOST_HAPPENINGS || seen.putIfAbsent(key, now) != null) return;
+        JsonObject all = new JsonObject();
+        all.addProperty("t", type);
+        all.addProperty("w", world);
+        JsonArray at = new JsonArray();
+        for (double v : new double[]{x, y, z}) at.add(Math.round(v * 100) / 100.0);
+        all.add("at", at);
+        e.entrySet().forEach(i -> all.add(i.getKey(), i.getValue()));
+        outbox.add(null, all.toString());
+    }
+
+    /**
+     * How far someone is with breaking a block, from 0 to 9, or -1 when they stop.
+     *
+     * @param breaker their entity, or any other number the server uses for this
+     */
+    public synchronized void crack(String world, int breaker, Place at, int stage) {
+        String json = "{\"t\":\"crack\",\"w\":" + quote(world) + ",\"e\":" + breaker + ",\"at\":[" + at.x() + "," + at.y() + "," + at.z() + "],\"n\":" + stage + "}";
+        if (stage < 0 ? cracks.remove(breaker) == null : json.equals(cracks.put(breaker, json))) return;
+        outbox.add("crack" + breaker, json);
     }
 
     /** Things every Roblox server needs one time, such as the list of all items. */

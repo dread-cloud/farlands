@@ -1,7 +1,7 @@
 #!/bin/bash
 # scripts/e2e.sh <server folder>: the first milestone, for real. Starts the Paper server in that folder
 # (a flat, peaceful TEST world with paper.jar, an accepted eula.txt and online-mode=false; never a real
-# server, players get killed), has nine Roblox players play while a Java player watches, and checks both.
+# server, players get killed), has ten Roblox players play while a Java player watches, and checks both.
 # Needs Java 25 and lune (https://github.com/lune-org/lune) on the PATH.
 set -u
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,7 +29,7 @@ web=$(setting port)
 java -cp "$watcher" dev.farlands.plugin.JavaWatcher "$port" 130 > "$out/watcher.log" 2>&1 &
 watch=$!
 sleep 3
-# Nine Roblox servers with a player each, at the same time
+# Ten Roblox servers with a player each (the last has two), at the same time
 play() {
     FARLANDS_PART=$1 timeout 100 lune run roblox/tests/play "http://127.0.0.1:${web:-8790}" "$(setting secret)" $((700000000 + $1)) 2>&1 | while IFS= read -r line; do
         case $line in "CONSOLE "*) echo "${line#CONSOLE }" >&3 ;; *) echo "$line" ;; esac
@@ -51,9 +51,11 @@ play 8 &
 eighth=$!
 play 9 &
 ninth=$!
+play 10 &
+tenth=$!
 play 2
-wait $first $third $fourth $fifth $sixth $seventh $eighth $ninth
-cat "$out/play1.log" "$out/play2.log" "$out/play3.log" "$out/play4.log" "$out/play5.log" "$out/play6.log" "$out/play7.log" "$out/play8.log" "$out/play9.log" | tee "$out/play.log"
+wait $first $third $fourth $fifth $sixth $seventh $eighth $ninth $tenth
+cat "$out/play1.log" "$out/play2.log" "$out/play3.log" "$out/play4.log" "$out/play5.log" "$out/play6.log" "$out/play7.log" "$out/play8.log" "$out/play9.log" "$out/play10.log" | tee "$out/play.log"
 
 failed=0
 check() { if grep -qE "$2" "$out/$3"; then echo "ok $1"; else echo "FAILED: $1"; failed=1; fi; }
@@ -66,8 +68,9 @@ check "every way to move" '^MOVED' play.log
 check "signs, books and maps" '^WROTE' play.log
 check "boss bars, scoreboards, lists and health" '^SHOWN' play.log
 check "swords, bows, shields and spears" '^FOUGHT' play.log
+check "particles, fireworks, pistons and lids" '^SEEN' play.log
 final=$(sed -n 's/^FINAL //p' "$out/play.log")
-check "the Java player saw them join" 'sees \+RobloxTester1' watcher.log
+check "the Java player saw them join" 'sees \+RobloxTester1( |$)' watcher.log
 spot() { sed -n "s/^$1 //p" "$out/play.log" | sed 's/[()]/\\&/g'; }
 check "the Java player saw that block break" "block $(spot BREAKS) is now 0$" watcher.log
 check "the Java player saw the stone placed" "block $(spot PLACES) is now 1$" watcher.log

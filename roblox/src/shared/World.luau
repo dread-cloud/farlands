@@ -28,7 +28,7 @@ type Guess = { truth: number, expires: number }
 local World = {}
 World.__index = World
 export type World = typeof(setmetatable(
-	{} :: { looks: { [number]: Look }, chunks: { [string]: Chunk }, guesses: { [string]: Guess }, bumps: { Box }, crowd: { { number } } }, -- crowd: who pushes others away: x, y, z, half how wide, how tall, 1 only from above
+	{} :: { looks: { [number]: Look }, chunks: { [string]: Chunk }, guesses: { [string]: Guess }, bumps: { Box }, crowd: { { number } }, hidden: { [string]: { number } } }, -- hidden: blocks something else draws for now. crowd: who pushes others away: x, y, z, half how wide, how tall, 1 only from above
 	World
 ))
 
@@ -56,7 +56,7 @@ local function key(x: number, z: number): string
 end
 
 function World.new(): World
-	return setmetatable({ looks = {}, chunks = {}, guesses = {}, bumps = {}, crowd = {} }, World)
+	return setmetatable({ looks = {}, chunks = {}, guesses = {}, bumps = {}, crowd = {}, hidden = {} }, World)
 end
 
 -- The section wire format is in docs/protocol.md: a palette, then runs in y, z, x order.

@@ -5,11 +5,13 @@
 -- Plain Luau, no Roblox calls.
 local Base64 = require("./Base64")
 
-type Chunk = { x: number, z: number, sections: { any }, floor: number, changes: { [string]: { number } }, signs: { [string]: { any } } }
+type Chunk = { x: number, z: number, sections: { any }, floor: number, changes: { [string]: { number } }, signs: { [string]: { any } }, beacons: { { number } }? }
 type Viewer = { world: string, x: number, y: number, z: number, chunks: { [string]: number }, looks: number } -- the lowest section sent of each
 type Send = (player: string, kind: string, payload: any) -> ()
 
 local LOOKS: { [string]: boolean } = { items = true, feats = true, toast = true, choices = true } -- messages with things in them that may be blocks nobody has seen yet
+-- Things to see for whoever is this near, in blocks
+local NEAR: { [string]: number } = { puff = 32, crack = 32, lid = 48, slide = 40, burst = 160 }
 local Replicator = {}
 Replicator.__index = Replicator
 
@@ -64,7 +66,7 @@ function Replicator.event(self: Replicator, e: any)
 		for _, s in e.s do
 			if type(s.d) == "string" then s.d = Base64.decode(s.d) end -- once here rather than on every device, and Roblox packs it smaller
 		end
-		world[at] = { x = e.x, z = e.z, sections = e.s, floor = e.f or -math.huge, changes = {}, signs = {} }
+		world[at] = { x = e.x, z = e.z, sections = e.s, floor = e.f or -math.huge, changes = {}, signs = {}, beacons = e.l }
 		for _, s in e.n or {} do world[at].signs[`{s[1]},{s[2]},{s[3]}`] = s end
 		for _, v in self.viewers do -- a newer copy: send it again on the next step
 			if v.world == e.w then v.chunks[at] = nil end
@@ -138,6 +140,13 @@ function Replicator.event(self: Replicator, e: any)
 		local reach = 16 * math.clamp(e.v, 1, 4)
 		for id, v in self.viewers do
 			if v.world == e.w and (v.x - e.at[1]) ^ 2 + (v.y - e.at[2]) ^ 2 + (v.z - e.at[3]) ^ 2 < reach * reach then self.send(id, "sound", { e.n, e.at, e.v, e.r }) end
+		end
+	elseif NEAR[t] then
+		local reach, at, state = NEAR[t], e.at, e.b
+		for id, v in self.viewers do
+			if v.world ~= e.w or (v.x - at[1]) ^ 2 + (v.y - at[2]) ^ 2 + (v.z - at[3]) ^ 2 > reach * reach then continue end
+			if state then self:catchUp(id, v) end
+			self.send(id, t, e)
 		end
 	elseif t == "move" then
 		local entity = self.entities[e.e]
@@ -253,7 +262,7 @@ function Replicator.step(self: Replicator, player: string, most: number)
 				end
 			end
 		end
-		self.send(player, if before == math.huge then "chunk" else "deeper", { x = chunk.x, z = chunk.z, s = sections, changes = changes, low = low, floor = chunk.floor, signs = signs, words = words })
+		self.send(player, if before == math.huge then "chunk" else "deeper", { x = chunk.x, z = chunk.z, s = sections, changes = changes, low = low, floor = chunk.floor, signs = signs, words = words, beacons = chunk.beacons })
 	end
 end
 

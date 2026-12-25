@@ -340,7 +340,7 @@ local env: { [string]: any } = {
 	TweenInfo = { new = function() return {} end },
 	warn = function(...) print("  the game warned:", ...) end,
 }
-for _, name in { "CFrame", "Content", "Color3", "Enum", "Instance", "UDim", "UDim2", "Vector2", "Vector3", "ColorSequence", "NumberRange", "NumberSequence" } do env[name] = roblox[name] end
+for _, name in { "CFrame", "Content", "Color3", "Enum", "Instance", "UDim", "UDim2", "Vector2", "Vector3", "ColorSequence", "NumberRange", "NumberSequence", "NumberSequenceKeypoint" } do env[name] = roblox[name] end
 local loaded: { [string]: any } = {}
 local stick = Vector3.zero
 local function run(module: any): any
@@ -613,6 +613,129 @@ do
 	frames(12)
 	check("fists and blocks don't show a charge", not whole.Charge.Visible)
 	drain()
+end
+
+-- Effects
+do
+	local effects = workspace.Effects
+	local function count(class: string, test: ((any) -> boolean)?): number
+		local n = 0
+		for _, d in effects:GetDescendants() do if d:IsA(class) and (not test or test(d)) then n += 1 end end
+		return n
+	end
+	local function lying(part: any): boolean return part.ClassName == "Part" and part.CFrame.Position.Y < 10000 and part.Size.X < 1 and part.Transparency == 0 end
+	sparked = 0
+	tell({ "puff", { n = "flame", at = { 8, 3, 8 }, c = 5 } }, { "puff", { n = "note", at = { 8, 3, 8 }, c = 0, o = { 0.5, 0, 0 }, s = 1 } }, { "puff", { n = "cloud", at = { 8, 3, 8 }, c = 0, o = { 0, 1, 0 }, s = 0.2 } })
+	frames(2)
+	check("flames, notes, and one that goes its own way", sparked == 7, sparked)
+	tell({ "puff", { n = "flame", at = { 80, 3, 8 }, c = 5 } })
+	frames(2)
+	check("not what's far off", sparked == 7, sparked)
+	sparked = 0
+	for i = 1, 200 do tell({ "puff", { n = "dust", at = { 8, 3, 8 }, c = 1, d = i * 1000 } }) end
+	frames(2)
+	check("only so many at once", count("ParticleEmitter") <= 48 and sparked <= 48, `{count("ParticleEmitter")} {sparked}`)
+	tell({ "puff", { n = "block", at = { 8.5, 2.5, 8.5 }, c = 30, o = { 0.3, 0.3, 0.3 }, b = 1 } })
+	frames(2)
+	local pieces = count("Part", lying)
+	check("a block falls to pieces", pieces >= 25 and pieces <= 40, pieces)
+	frames(20)
+	local lowest = math.huge
+	for _, d in effects:GetDescendants() do if d.ClassName == "Part" and lying(d) then lowest = math.min(lowest, d.CFrame.Position.Y) end end
+	check("which stay on the ground", lowest >= 2.9, lowest)
+	frames(120)
+	check("and go", count("Part", lying) == 0, count("Part", lying))
+
+	-- Cracks, by someone else
+	local function cracks(): number return count("BasePart", function(p) return math.abs(p.Size.X - 3) < 0.1 and p.Size.X > 3 and (p.CFrame.Position - Vector3.new(4.5, 1.5, 4.5)).Magnitude < 2 end) end
+	tell({ "crack", { e = 55, at = { 1, 0, 1 }, n = 3 } })
+	frames(10)
+	local one = cracks()
+	check("a block cracks", one >= 1, one)
+	tell({ "crack", { e = 55, at = { 1, 0, 1 }, n = 6 } })
+	frames(10)
+	check("more, but in one place", cracks() == one, cracks())
+	tell({ "crack", { e = 55, at = { 1, 0, 1 }, n = -1 } })
+	frames(3)
+	check("until they stop", cracks() == 0, cracks())
+
+	-- A chest, a piston and a beacon
+	tell({ "states", { ["200"] = { n = "chest", p = "facing=north,type=single,waterlogged=false", c = 9402184, b = { 1, 0, 1, 15, 14, 15 } }, ["201"] = { n = "sticky_piston", p = "extended=false,facing=east", c = 7368816, o = 1, b = 1 },
+		["202"] = { n = "beacon", c = 0xAAFFFF, b = 1 }, ["203"] = { n = "iron_block", c = 0xEEEEEE, o = 1, b = 1 }, ["204"] = { n = "red_stained_glass", c = 0xFF0000, b = 1 } } })
+	tell({ "block", { 4, 1, 4, 200 } }, { "block", { 26, 1, 20, 201 } }, { "block", { 27, 1, 20, 1 } })
+	frames(40)
+	local quiet = count("BasePart", function(p) return p.Transparency < 1 and p.CFrame.Position.Y < 10000 end)
+	tell({ "lid", { at = { 4, 1, 4 }, n = 1 } })
+	frames(60)
+	local function drawn(): number return count("BasePart", function(p) return p.Transparency < 1 and p.CFrame.Position.Y < 10000 end) - quiet end
+	check("a chest opens", drawn() >= 2, drawn())
+	local high = 0
+	for _, d in effects:GetDescendants() do if d:IsA("BasePart") and d.Transparency < 1 and d.CFrame.Position.Y < 100 then high = math.max(high, d.CFrame.Position.Y) end end
+	check("upwards", high > 5.6, high)
+	tell({ "lid", { at = { 4, 1, 4 }, n = 0 } })
+	frames(90)
+	check("and closes", drawn() == 0, drawn())
+	tell({ "lid", { at = { 4, 1, 4 }, n = 1 } })
+	frames(40)
+	tell({ "block", { 4, 1, 4, 0 } })
+	frames(10)
+	check("a broken chest leaves no lid", drawn() == 0, drawn())
+	tell({ "slide", { at = { 26, 1, 20 }, d = 5, out = 1 } })
+	frames(6)
+	check("a piston pushes a block along", drawn() >= 1, drawn())
+	tell({ "block", { 27, 1, 20, 0 } }, { "block", { 28, 1, 20, 1 } })
+	frames(60)
+	check("which is then simply there", drawn() == 0, drawn())
+
+	for x = 1, 3 do for z = 9, 11 do tell({ "block", { x, 1, z, 203 } }) end end
+	tell({ "block", { 2, 2, 10, 202 } })
+	frames(80)
+	local function beams(): number return count("Part", function(p) return p.Size.Y > 100 end) end
+	check("a beacon shines", beams() == 2, beams())
+	tell({ "block", { 2, 5, 10, 204 } })
+	frames(80)
+	local red = count("Part", function(p) return p.Size.Y > 100 and p.Color.R > 0.6 and p.Color.B < 0.3 end)
+	check("red above red glass", red == 2, red)
+	tell({ "block", { 2, 8, 10, 1 } })
+	frames(80)
+	check("not through stone", beams() == 0, beams())
+	for x = 1, 3 do for z = 9, 11 do tell({ "block", { x, 1, z, 0 } }) end end
+	tell({ "block", { 2, 2, 10, 0 } }, { "block", { 2, 5, 10, 0 } }, { "block", { 2, 8, 10, 0 } }, { "block", { 26, 1, 20, 0 } }, { "block", { 28, 1, 20, 0 } })
+
+	sparked = 0
+	tell({ "burst", { at = { 8, 20, 8 }, l = { { 0, { 0xFF0000 }, {}, 0, 0 }, { 1, { 0x00FF00, 0x0000FF }, { 0xFFFFFF }, 1, 1 }, { 4, { 0xFFFF00 }, {}, 0, 0 } } } })
+	frames(3)
+	check("fireworks", sparked > 200, sparked)
+	tell({ "burst", { at = { 8, 20, 8 }, l = { { 3, { 0x00FF00 }, {}, 0, 0 } } } })
+	frames(3)
+	check("with a face in them", count("Part", function(p) return p.Material == Enum.Material.Neon and p.CFrame.Position.Y < 10000 end) > 15)
+	frames(150)
+	tell({ "spawn", { e = 90, k = "lightning_bolt", at = { 12, 1, 12, 0, 0 }, wide = 0, tall = 0 } })
+	frames(2)
+	local bolts = count("Part", function(p) return p.Size.Z > 10 and p.Material == Enum.Material.Neon end)
+	check("lightning strikes", bolts == 14, bolts)
+	frames(30)
+	check("once", count("Part", function(p) return p.Size.Z > 10 and p.Material == Enum.Material.Neon end) == 0)
+	tell({ "despawn", 90 })
+
+	-- What burns and glows
+	tell({ "spawn", { e = 91, k = "cow", at = { 12, 1, 12, 0, 0 }, wide = 0.9, tall = 1.4 } }, { "look", { e = 91, l = { f = 1, g = 1, x = { 0xFF00FF } } } })
+	frames(10)
+	local fires, glows = 0, 0
+	for _, d in folder:GetDescendants() do
+		if d.Name == "Burns" then fires += 1 elseif d.Name == "Glows" then glows += 1 end
+	end
+	check("a cow on fire, glowing", fires == 1 and glows == 1, `{fires} {glows}`)
+	tell({ "look", { e = 91, l = {} } })
+	frames(10)
+	for _, d in folder:GetDescendants() do check("not any more", d.Name ~= "Burns" and d.Name ~= "Glows") end
+	tell({ "despawn", 91 }, { "body", { fire = 1 } })
+	frames(3)
+	local burning = 0
+	for _, d in screen("FarlandsScreen").Parent:GetDescendants() do if d:IsA("Frame") and d.Visible and math.abs(d.Size.Y.Scale - 0.45) < 0.001 and d.Size.X.Scale == 1 then burning += 1 end end
+	check("they burn themselves", burning == 1, burning)
+	tell({ "body", {} })
+	frames(30)
 end
 
 -- Placing
@@ -1758,6 +1881,8 @@ for _, d in playerGui:GetDescendants() do if d:IsA("TextButton") and d.Text == "
 signalOf(answer, "Activated"):Fire()
 frames(6)
 check("respawns", took("respawn") ~= nil)
+tell({ "world", { w = "minecraft:overworld", e = 1, mode = "survival" } }, { "health", { health = 0, food = 20 } }, { "teleport", { id = 8, at = { 8, 1, 8, 0, 0 } } }, { "chunk", { x = 0, z = 0, s = {}, changes = {}, low = -4, floor = 0 } })
+wait("who left while dead can respawn when they're back", function() return not screen("FarlandsLoading").Enabled and text("You died") end)
 tell({ "world", { w = "minecraft:the_nether", e = 1, mode = "survival" } }, { "health", { health = 20, food = 20 } }, { "teleport", { id = 9, at = { 8, 1, 8, 0, 0 } } })
 frames(3)
 check("a new world loads again", screen("FarlandsLoading").Enabled and shown() == 0, shown())

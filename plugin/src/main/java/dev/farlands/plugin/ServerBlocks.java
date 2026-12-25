@@ -45,7 +45,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     final Kinds kinds = new Kinds();
     /** The colours of a map, from number 4; before that there's nothing. */
     final com.google.gson.JsonArray paints = new com.google.gson.JsonArray();
-    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill, rocketPulls, hands, frameTurn, health, absorption, air, frozen; // see data()
+    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill, rocketPulls, hands, frameTurn, health, absorption, air, frozen, effects; // see data()
     private static final Pattern NOT_STOCK = Pattern.compile("air|.*command_block.*|structure_(block|void)|jigsaw|barrier|light|debug_stick|test_.*|knowledge_book|spawner|trial_spawner|vault|petrified_oak_slab");
 
     ServerBlocks() throws ReflectiveOperationException {
@@ -160,6 +160,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         String mobs = "net.minecraft.world.entity.";
         flags = data("net.minecraft.world.entity.Entity", "DATA_SHARED_FLAGS_ID");
         health = data(mobs + "LivingEntity", "DATA_HEALTH_ID");
+        effects = data(mobs + "LivingEntity", "DATA_EFFECT_PARTICLES");
         absorption = data(mobs + "player.Player", "DATA_PLAYER_ABSORPTION_ID");
         air = data(mobs + "Entity", "DATA_AIR_SUPPLY_ID");
         frozen = data(mobs + "Entity", "DATA_TICKS_FROZEN");

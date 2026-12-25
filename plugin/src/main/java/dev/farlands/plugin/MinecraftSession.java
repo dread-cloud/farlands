@@ -10,6 +10,7 @@ import dev.farlands.bridge.RobloxIdentity;
 import dev.farlands.plugin.net.LocalSession;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -100,6 +101,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private final LocalSession session;
     private final Windows windows;
     private final Screen screen;
+    private final Happenings happenings;
 
     // Session thread only.
     private final Creatures creatures;
@@ -166,7 +168,8 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         session.addListener(this);
         windows = new Windows(plugin.blocks(), host, id, this::send);
         screen = new Screen(plugin.blocks(), host, id, who.minecraftName(plugin.prefix()), this::renamed);
-        creatures = new Creatures(plugin.blocks(), host, id, this::riding, this::corrected, screen);
+        happenings = new Happenings(plugin.blocks(), host, () -> new Host.Spot(x, y, z, 0, 0));
+        creatures = new Creatures(plugin.blocks(), host, id, this::riding, this::corrected, screen, happenings);
         this.viewDistance = viewDistance;
     }
 
@@ -553,7 +556,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             case ClientboundLoginPacket p -> {
                 entityId = p.getEntityId();
                 send(new ServerboundClientInformationPacket("en_us", viewDistance, ChatVisibility.FULL, true, List.of(SkinPart.VALUES),
-                        HandPreference.RIGHT_HAND, false, true, ParticleStatus.MINIMAL));
+                        HandPreference.RIGHT_HAND, false, true, ParticleStatus.ALL));
                 enter(p.getCommonPlayerSpawnInfo());
             }
             case ClientboundSetTimePacket ignored -> time(false);
@@ -636,8 +639,15 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 Host.Spot at = p.getEntityId() == entityId ? new Host.Spot(x, y, z, 0, 0) : creatures.at(p.getEntityId());
                 if (at != null) sound(p.getSound().getName(), p.getSeed(), at.x(), at.y(), at.z(), p.getVolume(), p.getPitch());
             }
-            case ClientboundLevelEventPacket p -> event(p);
+            case ClientboundLevelEventPacket p -> {
+                event(p);
+                happenings.receive(p);
+            }
+            case ClientboundLevelParticlesPacket p -> happenings.receive(p);
+            case ClientboundBlockDestructionPacket p -> happenings.receive(p);
+            case ClientboundBlockEventPacket p -> happenings.receive(p);
             case ClientboundExplodePacket p -> {
+                happenings.receive(p);
                 Vector3d at = p.getCenter();
                 sound("entity.generic.explode", (long) (at.getX() * 100), at.getX(), at.getY(), at.getZ(), 4, 1);
                 if (p.getPlayerKnockback() != null) push(p.getPlayerKnockback(), true);
@@ -838,6 +848,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         loaded = false;
         world = info.getWorldName().asString();
         creatures.entered(world, entityId);
+        happenings.entered(world);
         synchronized (this) {
             rides = "{}"; // the game forgets it too
         }
@@ -936,13 +947,15 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             sections[i] = states;
         }
         Map<Host.Place, String> signs = new HashMap<>();
+        List<Host.Place> beacons = new ArrayList<>();
         for (BlockEntityInfo b : p.getBlockEntities()) {
-            if (!about(b.getType())) continue;
             Host.Place at = new Host.Place((p.getX() << 4) + (b.getX() & 15), b.getY(), (p.getZ() << 4) + (b.getZ() & 15));
+            if (b.getType() == BlockEntityType.BEACON) beacons.add(at);
+            if (!about(b.getType())) continue;
             String says = says(at, b.getNbt());
             if (says != null) signs.put(at, says);
         }
-        host.chunk(id, new Host.ChunkKey(world, p.getX(), p.getZ()), minSection, sections, signs);
+        host.chunk(id, new Host.ChunkKey(world, p.getX(), p.getZ()), minSection, sections, signs, beacons);
     }
 
     private void change(BlockChangeEntry c) {

@@ -299,6 +299,49 @@ function Models.shape(self: Models, look: World.Look): Shape
 	return shape
 end
 
+-- The same block in other boxes: half of a chest, say
+function Models.cut(self: Models, look: World.Look, boxes: { World.Box }): { Quad }
+	local part = table.clone(look)
+	part.seen = boxes
+	local quads: { Quad } = {}
+	local shape = self:shape(look)
+	local whole = shape.choices[1]
+	local first = whole and whole.quads[1]
+	if first and first.cell.texture and self.textures[first.cell.texture] then self:boxes(quads, boxes, first.cell.texture, look.color)
+	else own(self, quads, part, properties(look.properties)) end
+	return quads
+end
+
+-- What opens: the part that stays and the part that moves. Real chests come as three boxes, and the first stays.
+function Models.lid(self: Models, look: World.Look, facing: { number }): ({ Quad }, { Quad })
+	local whole = self:shape(look).choices[1]
+	if whole and #whole.quads == 18 and self.data.blocks[look.name] then return table.move(whole.quads, 1, 6, 1, {}), table.move(whole.quads, 7, 18, 1, {}) end
+	local all = look.seen[1] or { 0, 0, 0, 1, 1, 1 }
+	local stays, moves = table.clone(all), table.clone(all)
+	local axis = if facing[1] ~= 0 then 1 elseif facing[2] ~= 0 then 2 else 3
+	local part = if string.find(look.name, "shulker") then 0.5 else 0.65
+	if facing[axis] > 0 then
+		local at = all[axis] + (all[axis + 3] - all[axis]) * part
+		stays[axis + 3], moves[axis] = at, at
+	else
+		local at = all[axis + 3] - (all[axis + 3] - all[axis]) * part
+		stays[axis], moves[axis + 3] = at, at
+	end
+	return self:cut(look, { stays }), self:cut(look, { moves })
+end
+
+-- The cracks over a block, or nothing if there's no picture of them
+function Models.cracks(self: Models, look: World.Look, stage: number): { Quad }?
+	local texture = `block/destroy_stage_{stage}`
+	if not self.textures[texture] then return nil end
+	local quads: { Quad } = {}
+	self:boxes(quads, look.seen, texture, WHITE)
+	for _, q in quads do -- just over the block itself
+		for i = 1, 12 do q.at[i] = 0.5 + (q.at[i] - 0.5) * 1.006 end
+	end
+	return quads
+end
+
 local NONE: { Quad } = {}
 function Models.pick(shape: Shape, x: number, y: number, z: number): { Quad }
 	local choices = shape.choices

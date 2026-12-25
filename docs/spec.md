@@ -80,15 +80,18 @@ corrected by the server or stuck, then what they'd miss every day, then looks.
    air, cold, absorption and the health of what they ride. Texts that change are shown once a second.
 4. ~~**Fighting.**~~ Done: the charge after a swing, shields and everything else in the other hand, bows, crossbows,
    tridents and spears, waiting for a pearl, hits where it hurts. From a click to seeing it hurt took 250 ms on the
-   same machine, now 25, to which the internet adds its own. Sweeps come with the particles.
-5. **Things that happen.** Particles, explosions, fireworks, lightning, a block cracking as others break it, beacon beams,
-   chest lids, bells, pistons that slide.
+   same machine, now 25, to which the internet adds its own.
+5. ~~**Things that happen.**~~ Done: particles, explosions, fireworks, lightning, blocks that crack and fall to pieces,
+   beacon beams, lids, pistons that slide (what's straight ahead; slime takes more along in Minecraft), burning and glowing.
+   Particles are placeholders made of what comes with Roblox (`shared/Puffs.luau`). There are at most 48 sorts and 160 loose
+   pieces at once. Pushed players and the beams of guardians and end crystals are still to come.
 6. **Sounds** for everything, music and jukeboxes. Needs files that may be used.
 7. **Blocks that aren't blocks.** Signs, banners, shulker boxes, beds, heads, decorated pots, item frames, paintings,
-   displays from plugins, all in their real shape. Biomes' own colours for grass, leaves and water.
+   displays from plugins, bells, all in their real shape. Biomes' own colours for grass, leaves and water, rain and snow
+   where they fall.
 8. **What people wear and hold.** Their own skins, capes, armour trims and dyes, shields and tridents in a hand, blocks and
    heads on the head, the glint of enchanted things, their own hand and what's in it.
 9. **View and controls.** Third person, hiding the screen, auto-jump, picking a block, sorting and dragging items as in
    Java's windows, the recipe book, custom resource packs of the server.
-10. **Animals and vehicles in motion.** Rowing, rearing, breeding hearts, leads.
+10. **Animals and vehicles in motion.** Rowing, rearing, leads, beams of guardians and end crystals.
 11. **Many servers behind one proxy** (Velocity), and following a transfer.

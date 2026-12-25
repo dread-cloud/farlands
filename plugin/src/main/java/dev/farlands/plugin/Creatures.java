@@ -1,5 +1,8 @@
 package dev.farlands.plugin;
 
+import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
+import org.geysermc.mcprotocollib.protocol.data.game.level.particle.ColorParticleData;
+import org.geysermc.mcprotocollib.protocol.data.game.level.particle.Particle;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.farlands.bridge.Host;
@@ -54,6 +57,7 @@ final class Creatures {
         Component called; // the name it was given
         float health;
         double most;
+        JsonArray stars; // what a rocket turns into
 
         Seen(String type, Host.Spot at, boolean headed) {
             this.headed = headed;
@@ -110,9 +114,13 @@ final class Creatures {
     private int me;
     private String world = "";
 
-    private final Screen screen;
+    private static final double FRAME_BACK = 0.5 - 1 / 32.0; // from the middle of its block to the middle of a frame
 
-    Creatures(ServerBlocks blocks, Host host, String id, Runnable riding, Consumer<Host.Spot> corrected, Screen screen) {
+    private final Screen screen;
+    private final Happenings happenings;
+
+    Creatures(ServerBlocks blocks, Host host, String id, Runnable riding, Consumer<Host.Spot> corrected, Screen screen, Happenings happenings) {
+        this.happenings = happenings;
         this.screen = screen;
         this.blocks = blocks;
         this.host = host;
@@ -180,6 +188,7 @@ final class Creatures {
                 String type = p.getType().name().toLowerCase(Locale.ROOT);
                 boolean headed = blocks.alive(type);
                 Host.Spot at = new Host.Spot(p.getX(), p.getY(), p.getZ(), headed ? p.getHeadYaw() : p.getYaw(), p.getPitch());
+                if (type.endsWith("item_frame") && p.getData() instanceof Direction out) at = hung(at, out);
                 Seen s = new Seen(type, at, headed);
                 seen.put(p.getEntityId(), s);
                 float[] size = blocks.size(type);
@@ -262,6 +271,10 @@ final class Creatures {
             case ClientboundHurtAnimationPacket p -> host.act(id, p.getId(), 2);
             case ClientboundDamageEventPacket p -> host.act(id, p.getEntityId(), 2);
             case ClientboundEntityEventPacket p -> {
+                Seen s = seen.get(p.getEntityId());
+                if (p.getEvent() == EntityEvent.FIREWORK_EXPLODE) {
+                    if (s != null && s.stars != null) happenings.burst(p.getEntityId(), s.stars, s.at);
+                } else if (s != null || p.getEntityId() == me) happenings.about(p.getEvent(), s == null ? null : s.at);
                 if (p.getEvent() == EntityEvent.LIVING_DEATH) host.act(id, p.getEntityId(), 3);
                 else if (p.getEvent() == EntityEvent.ATTACK) host.act(id, p.getEntityId(), 1); // golems, ravagers and hoglins
             }
@@ -334,7 +347,11 @@ final class Creatures {
             if ((b & 1) == 0) s.look.remove("u");
             else s.look.addProperty("u", (b & 2) == 0 ? 1 : 2);
         }
-        if (n == blocks.flags && value instanceof Byte b) flag(s.look, "h", (b & 0x20) != 0); // can't be seen
+        if (n == blocks.flags && value instanceof Byte b) {
+            flag(s.look, "h", (b & 0x20) != 0); // can't be seen
+            flag(s.look, "f", (b & 1) != 0); // burns
+            flag(s.look, "g", (b & 0x40) != 0); // glows
+        } else if (n == blocks.effects && s.headed && value instanceof List<?> all) effects(s, all);
         else if (n == blocks.name && value instanceof Optional<?> o) name(s, o.orElse(null));
         else if (n == blocks.name && (value == null || value instanceof Component)) name(s, value);
         else if (n == blocks.nameShown && value instanceof Boolean b) flag(s.look, "v", b);
@@ -364,9 +381,20 @@ final class Creatures {
             else s.look.addProperty("r", turn);
         } else if (n == blocks.shownBlock && s.type.equals("block_display") && value instanceof Integer state) block(s, state);
         else if (value instanceof ItemStack i) { // something lying there, thrown, or in a frame
+            if (s.type.equals("firework_rocket")) s.stars = empty(i) ? null : Happenings.stars(i);
             if (empty(i)) s.look.remove("i");
             else s.look.add("i", item(i));
         }
+    }
+
+    /** The colours of what's drifting around it, from potions and the like. */
+    private static void effects(Seen s, List<?> all) {
+        JsonArray colours = new JsonArray();
+        for (Object o : all) {
+            if (o instanceof Particle p && p.getData() instanceof ColorParticleData c && colours.size() < 4) colours.add(c.getColor() & 0xFFFFFF);
+        }
+        if (colours.isEmpty()) s.look.remove("x");
+        else s.look.add("x", colours);
     }
 
     private static void flag(JsonObject look, String key, boolean on) {
@@ -433,6 +461,20 @@ final class Creatures {
 
     private static boolean empty(ItemStack i) {
         return i == null || i.getAmount() <= 0 || i.getId() == 0;
+    }
+
+    /** Where the middle of a frame is: the server only says in which block it hangs, and which way it faces. */
+    static Host.Spot hung(Host.Spot block, Direction out) {
+        double x = Math.floor(block.x()) + 0.5, y = Math.floor(block.y()) + 0.5, z = Math.floor(block.z()) + 0.5;
+        switch (out) {
+            case DOWN -> y += FRAME_BACK;
+            case UP -> y -= FRAME_BACK;
+            case NORTH -> z += FRAME_BACK;
+            case SOUTH -> z -= FRAME_BACK;
+            case WEST -> x += FRAME_BACK;
+            case EAST -> x -= FRAME_BACK;
+        }
+        return new Host.Spot(x, y, z, block.yaw(), block.pitch());
     }
 
     private void moved(int entity, double dx, double dy, double dz, Float yaw, Float pitch) {

@@ -119,6 +119,7 @@ final class Screen {
     private final Map<String, Map<String, Long>> progress = new HashMap<>();
     private final Set<String> done = new HashSet<>();
 
+    private boolean burns;
     private double most = 20, armor, swift = 4, hits = 3, digs = 4.5;
     private float extra;
     private int air = 300, frozen;
@@ -269,6 +270,7 @@ final class Screen {
     /** Something the server said about the player themselves. */
     synchronized void own(int n, Object value) {
         if (n == blocks.absorption && value instanceof Float f) extra = f;
+        else if (n == blocks.flags && value instanceof Byte b) burns = (b & 1) != 0;
         else if (n == blocks.air && value instanceof Integer i) air = i;
         else if (n == blocks.frozen && value instanceof Integer i) frozen = i;
     }
@@ -448,6 +450,7 @@ final class Screen {
     private JsonObject body() {
         JsonObject e = new JsonObject();
         if (most != 20) e.addProperty("most", Math.round(most * 10) / 10.0);
+        if (burns) e.addProperty("fire", 1);
         if (Math.abs(swift - 4) > 1e-6) e.addProperty("swift", Math.round(swift * 1000) / 1000.0);
         if (hits != 3) e.addProperty("hits", Math.round(hits * 100) / 100.0);
         if (digs != 4.5) e.addProperty("digs", Math.round(digs * 100) / 100.0);
