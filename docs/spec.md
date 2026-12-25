@@ -9,7 +9,8 @@ once. Conceptually Geyser + Floodgate, for Roblox.
   Geyser's Paper version, using Geyser's own protocol library (MCProtocolLib).
 - **Minecraft decides everything.** The Roblox side only asks. A hacked Roblox client can do no more than
   a hacked Java client, and other plugins (protection, anti-cheat, logging) apply as usual.
-- **One request per Roblox server, not per player.** Roblox allows 500 a minute per server; 420 are used.
+- **One request per Roblox server, not per player.** Roblox allows 500 a minute per server; 420 are used, or up to 454 when
+  people click a lot: a click doesn't wait for the next turn.
 - **Shared data is sent once.** Chunks, block changes and entities go to a Roblox server once however many
   of its players see them, and it hands them out.
 - **Movement runs on the player's device**, on the same rules and in the same 1/20 s steps as Minecraft.
@@ -77,8 +78,9 @@ corrected by the server or stuck, then what they'd miss every day, then looks.
 2. ~~**Words in the world.**~~ Done: signs, writing on them and in books, maps, item frames.
 3. ~~**On the screen.**~~ Done: boss bars, scoreboards, teams' names, the player list, advancements, effects, armour,
    air, cold, absorption and the health of what they ride. Texts that change are shown once a second.
-4. **Fighting.** Measure how it feels with the delay, then choose what to do about it: the charge after a swing,
-   shields, bows and crossbows drawn as long as they should be, criticals and sweeps shown.
+4. ~~**Fighting.**~~ Done: the charge after a swing, shields and everything else in the other hand, bows, crossbows,
+   tridents and spears, waiting for a pearl, hits where it hurts. From a click to seeing it hurt took 250 ms on the
+   same machine, now 25, to which the internet adds its own. Sweeps come with the particles.
 5. **Things that happen.** Particles, explosions, fireworks, lightning, a block cracking as others break it, beacon beams,
    chest lids, bells, pistons that slide.
 6. **Sounds** for everything, music and jukeboxes. Needs files that may be used.

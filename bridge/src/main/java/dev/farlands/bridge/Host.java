@@ -69,6 +69,7 @@ public final class Host {
     private final Map<String, Long> heard = new LinkedHashMap<>();
     private long lastBatch = -1;
     private long acked;
+    private boolean news; // see linger
     volatile long lastSeenNanos = System.nanoTime();
 
     Host(String id, PlayerLink.BlockCatalog catalog) {
@@ -113,6 +114,26 @@ public final class Host {
         }
     }
 
+    /**
+     * Someone clicked: waits a moment for what comes of it, so that this answer can carry it rather than the next.
+     * Comes back as soon as anything but movement happened.
+     */
+    synchronized void linger(long nanos) throws InterruptedException {
+        news = false;
+        long till = System.nanoTime() + nanos;
+        while (!news) {
+            long left = (till - System.nanoTime()) / 1_000_000;
+            if (left <= 0) return;
+            wait(left);
+        }
+        wait(5); // the rest of the same tick
+    }
+
+    private void news() {
+        news = true;
+        notifyAll();
+    }
+
     synchronized String respond(int maxChars) {
         StringBuilder out = new StringBuilder("{\"version\":").append(Gateway.VERSION).append(',');
         outbox.write(out, acked, maxChars);
@@ -135,6 +156,7 @@ public final class Host {
         event.addProperty("t", type);
         event.addProperty("p", player);
         outbox.add(latest ? List.of(type, player) : null, event.toString());
+        if (!type.equals("xp") && !type.equals("body") && !type.equals("time")) news();
     }
 
     /**
@@ -303,6 +325,7 @@ public final class Host {
         if (c.sections[i][at] == state) return; // another player's connection already said so
         c.sections[i][at] = state;
         describe(state);
+        news();
         outbox.add(null, "{\"t\":\"block\",\"w\":" + quote(world) + ",\"b\":[" + x + "," + y + "," + z + "," + state + "]}");
     }
 
@@ -352,6 +375,7 @@ public final class Host {
     public synchronized void act(String player, int entity, int what) {
         Entity e = entities.get(entity);
         if (e == null || !player.equals(e.viewers.isEmpty() ? null : e.viewers.keySet().iterator().next())) return;
+        news();
         outbox.add("act" + what + "," + entity, "{\"t\":\"act\",\"e\":" + entity + ",\"a\":" + what + "}");
     }
 

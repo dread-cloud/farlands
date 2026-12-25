@@ -3,6 +3,7 @@ local Aim = require("../src/shared/Aim")
 local Art = require("../src/shared/Art")
 local Bag = require("../src/shared/Bag")
 local Bridge = require("../src/shared/Bridge")
+local Hands = require("../src/shared/Hands")
 local Inputs = require("../src/shared/Inputs")
 local Icons = require("../src/shared/Icons")
 local Inflate = require("../src/shared/Inflate")
@@ -753,6 +754,49 @@ check("chests answer a click, stone doesn't", Aim.answers("ender_chest") and Aim
 for _, i in { { "fly", 1 }, { "phrase", 15 }, { "pick", 4, 2, 1 }, { "power", 4, 2, 6 }, { "page", 4, 12 }, { "create", 5, 900, 64 }, { "create", 5, 0, 0 }, { "copy", -5, 64, 1000 }, { "name", 4, "Büchse" }, { "name", 4, "" } } :: { { any } } do check(i[1] .. " is an input", Inputs.check(i)) end
 for _, i in { { "fly", 2 }, { "phrase", -1 }, { "phrase", 999 }, { "pick", 4, 2, 3 }, { "power", 4, 2, 7 }, { "page", 4, -1 }, { "create", 5, 900, 100 }, { "copy", 0.5, 64, 0 }, { "name", 4, string.rep("a", 51) }, { "name", 4, "two\nlines" }, { "name", 4, "\u{A7}4red" }, { "name", 4, 5 }, { "name", "4", "x" }, { "name", 4, "\255" }, { "command", "op me" } } :: { { any } } do
 	check(i[1] .. " with nonsense isn't", not Inputs.check(i), i[2])
+end
+
+for _, i in { { "swing" }, { "stab" }, { "item2" }, { "interact2", 7 }, { "use2", 1, 2, 3, 5, 0, 0.5, 1 } } :: { { any } } do check(i[1] .. " is an input", Inputs.check(i)) end
+for _, i in { { "swing", 1 }, { "interact2", -1 }, { "use2", 1, 2, 3, 6, 0, 0.5, 1 }, { "use2", 1.5, 2, 3, 5, 0, 0.5, 1 } } :: { { any } } do check(i[1] .. " with nonsense isn't", not Inputs.check(i)) end
+
+do -- When requests go
+	local b = Bridge.new(nil :: any, nil :: any, nil :: any)
+	local sent, now = 0, 100
+	check("goes, then waits its turn", b:due(now, false) and not b:due(now + 0.01, false) and b:due(now + 0.15, false))
+	check("a click goes at once", not b:due(now + 0.16, false) and b:due(now + 0.17, true))
+	for i = 1, 60 * 60 do if b:due(now + 1 + i / 60, true) then sent += 1 end end
+	check("but never too many", sent > 430 and sent < 460, sent)
+	sent = 0
+	for i = 1, 60 * 60 do if b:due(now + 100 + i / 60, false) then sent += 1 end end
+	check("nor when nobody clicks", sent > 370 and sent <= 421, sent)
+end
+
+-- Hands
+do
+	local cold: { [string]: boolean } = {}
+	local s: Hands.State = { hungry = false, creative = false, arrows = false, shield = false, cooling = function(n) return cold[n] == true end }
+	local bread, apple, bow, axe, hoe, pearl = { "bread", 1, 0, 11 }, { "golden_apple", 1, 0, 3 }, { "bow", 1, 0, 3 }, { "iron_axe", 1, 0, 4 }, { "iron_hoe", 1, 0, 4 }, { "ender_pearl", 1, 0, 2 }
+	check("nobody eats when they're full", not Hands.alone(bread, s) and Hands.alone(apple, s))
+	check("no arrows, no bow", not Hands.alone(bow, s))
+	s.arrows, s.hungry = true, true
+	check("but with them", Hands.alone(bow, s) and Hands.alone(bread, s))
+	check("a loaded crossbow goes off without", Hands.alone({ "crossbow", 1, 0, 2, { z = 1 } }, { hungry = false, creative = false, arrows = false, cooling = s.cooling }))
+	check("a pearl", Hands.alone(pearl, s) and not Hands.on(pearl, "stone", s))
+	cold.ender_pearl = true
+	check("not another right away", not Hands.alone(pearl, s))
+	check("a sword does nothing", not Hands.alone({ "iron_sword", 1, 0, 0 }, s) and not Hands.on({ "iron_sword", 1, 0, 0 }, "stone", s))
+	check("an axe strips logs", Hands.on(axe, "oak_log", s) and not Hands.on(axe, "stone", s))
+	check("a pickaxe doesn't", not Hands.on({ "iron_pickaxe", 1, 0, 0 }, "oak_log", s))
+	s.shield = true
+	check("nor an axe next to a shield", not Hands.on(axe, "oak_log", s))
+	check("a hoe on dirt", Hands.on(hoe, "dirt", s) and not Hands.on(hoe, "sand", s))
+	check("blocks and seeds go on anything", Hands.on({ "stone", 1, 1, 4 }, "sand", s) and Hands.on({ "bone_meal", 1, 0, 4 }, "sand", s))
+	check("a lily pad looks for water itself", not Hands.on({ "lily_pad", 1, 9, 6 }, "dirt", s))
+	check("villagers want to talk, zombies don't", Hands.meets("villager", nil) and Hands.meets("oak_boat", nil) and not Hands.meets("zombie", bow) and Hands.meets("zombie", { "name_tag", 1, 0, 0 }))
+	check("a fist is ready after a quarter second", Hands.charge(0.25, 4) == 1 and near(Hands.charge(0.5, 1), 0.5) and Hands.charge(9, 1) == 1)
+	check("a bow after a second", Hands.drawn(bow, 1) == 1 and near(Hands.drawn(bow, 0.5) :: number, 0.5) and Hands.drawn(bread, 1) == nil)
+	check("a quick crossbow sooner", Hands.drawn({ "crossbow", 1, 0, 3, { u = 10 } }, 0.5) == 1 and Hands.drawn({ "crossbow", 1, 0, 3, { u = 0 } }, 0) == 1)
+	check("spears poke", Hands.pokes({ "iron_spear", 1, 0, 3 }) and not Hands.pokes(nil) and not Hands.pokes(bow))
 end
 
 -- The bag: what a click sends, and what it shows until the server answers

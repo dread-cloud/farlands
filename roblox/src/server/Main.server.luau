@@ -177,6 +177,7 @@ for _, player in Players:GetPlayers() do
 	giveBody(player)
 end
 
+local hurried = false
 remote.OnServerEvent:Connect(function(player: Player, message: any)
 	local id = tostring(player.UserId)
 	local m = members[id]
@@ -206,6 +207,7 @@ remote.OnServerEvent:Connect(function(player: Player, message: any)
 			task.spawn(writes, m, input)
 		elseif input then
 			table.insert(m.inputs, input)
+			hurried = hurried or Inputs.HURRIED[input[1]] == true
 			if input[1] == "move" or input[1] == "ride" then replicator:moved(id, input[2], input[3], input[4]) end
 		end
 	end
@@ -258,11 +260,11 @@ end)
 
 local idle = true
 while true do
-	local started = os.clock()
-	if next(members) or not idle then
+	if (next(members) or not idle) and bridge:due(os.clock(), hurried) then
+		hurried = false
 		idle = next(members) == nil
 		local ok, problem = pcall(sync)
 		if not ok then warn("Farlands:", problem) end
 	end
-	task.wait(math.max(0, 1 / Bridge.PER_SECOND - (os.clock() - started)))
+	task.wait()
 end

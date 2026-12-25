@@ -12,7 +12,7 @@ local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("The
 
 local SlotView = {}
 export type View = {
-	button: TextButton, icon: ImageLabel, count: TextLabel, name: TextLabel, wear: Frame, fill: Frame, magic: Frame, edge: UIStroke,
+	button: TextButton, icon: ImageLabel, count: TextLabel, name: TextLabel, wear: Frame, fill: Frame, magic: Frame, wait: Frame, edge: UIStroke,
 	wants: string?, -- the picture that belongs here now (see IconSheet)
 	shown: { any }?,
 }
@@ -39,7 +39,10 @@ function SlotView.new(parent: Instance?, size: number, colour: Color3, place: UD
 	local fill = make("Frame", wear, { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, ZIndex = 3 })
 	local magic = make("Frame", button, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(0.92, 0.08), Size = UDim2.fromScale(0.13, 0.13), BackgroundColor3 = Theme.magic, BorderSizePixel = 0, Visible = false, ZIndex = 2 })
 	make("UICorner", magic, { CornerRadius = UDim.new(0.5, 0) })
-	return { button = button, icon = icon, count = count, name = name, wear = wear, fill = fill, magic = magic, edge = edge, wants = nil, shown = nil }
+	-- Can't be used yet: gets lower until it can
+	local wait = make("Frame", button, { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.text, BackgroundTransparency = 0.6, BorderSizePixel = 0, Visible = false, ZIndex = 2 })
+	make("UICorner", wait, { CornerRadius = UDim.new(Theme.corner, 0) })
+	return { button = button, icon = icon, count = count, name = name, wear = wear, fill = fill, magic = magic, wait = wait, edge = edge, wants = nil, shown = nil }
 end
 
 -- Without pictures (see MeshPainter): the colour of the thing, and its name

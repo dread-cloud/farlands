@@ -91,10 +91,10 @@ class GatewayTest {
     @Test
     void actionsAreChecked() throws Exception {
         sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
-        sync(2, 0, "[" + player(1, "[[\"hit\",2147483647],[\"item\"],[\"drop\",1],[\"swap\"]]") + ","
+        sync(2, 0, "[" + player(1, "[[\"hit\",2147483647],[\"item\"],[\"drop\",1],[\"swap\"],[\"stab\"],[\"interact2\",5],[\"use2\",1,2,3,5,0,0.5,1]]") + ","
                 + player(2, "[[\"hit\",2147483648]]") + "]");
         sync(3, 0, "[" + player(1, "[]") + "," + player(2, "[[\"swap\",1]]") + "]");
-        assertEquals(List.of("P1[\"hit\",2147483647]", "P1[\"item\"]", "P1[\"drop\",1]", "P1[\"swap\"]"), log.subList(2, log.size()));
+        assertEquals(List.of("P1[\"hit\",2147483647]", "P1[\"item\"]", "P1[\"drop\",1]", "P1[\"swap\"]", "P1[\"stab\"]", "P1[\"interact2\",5]", "P1[\"use2\",1,2,3,5,0,0.5,1]"), log.subList(2, log.size()));
     }
 
     @Test

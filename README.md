@@ -6,10 +6,10 @@ name, inventory and permissions, and Java players see them walk, build and break
 
 **Status: early.** Roblox players can join, walk, jump, swim, break and place blocks, hit mobs and players,
 eat and use items, carry things around, open chests and furnaces, craft, trade, enchant, use every other
-workstation, read and write books and signs, look at maps, wear armour, ride whatever Minecraft lets you ride (boats, horses, camels, minecarts
+workstation, read and write books and signs, look at maps, wear armour, fight with swords, bows, shields and spears, ride whatever Minecraft lets you ride (boats, horses, camels, minecarts
 and more), glide with an elytra and boost it with rockets, press the buttons in plugins' menus, use commands, take damage and respawn. In creative mode they
 can fly and have the list of every item. They see
-boss bars, scoreboards, who's playing and their advancements. Not there yet: particles, shields and more: [the whole list](docs/spec.md#missing-for-parity).
+boss bars, scoreboards, who's playing and their advancements. Not there yet: particles, most sounds and more: [the whole list](docs/spec.md#missing-for-parity).
 
 **How it looks and sounds is a placeholder.** Mobs and players are plain boxes, whatever they wear, unless
 you add shapes for private testing, and the few sounds are the ones that come with Roblox.
@@ -29,7 +29,7 @@ Roblox players  <->  Roblox server  <-- https, about 7 times a second -->  Farla
 ```
 
 A Roblox server can't open a lasting connection, and may only make 500 web requests a minute. So each
-one sends a single request about 7 times a second that carries all of its players both ways. The plugin
+one sends a single request about 7 times a second (at once when someone clicks) that carries all of its players both ways. The plugin
 joins each of them to Paper from inside the server, as Geyser does. Each player's device runs Minecraft's
 movement itself, so walking feels instant; Paper checks it as it checks any player.
 More: [docs/spec.md](docs/spec.md) and [docs/protocol.md](docs/protocol.md).
@@ -52,6 +52,7 @@ Moving and looking around are Roblox's own. The rest is laid out like Minecraft 
 | --- | --- | --- | --- |
 | Break, hit | Left click | RT | Hold; tap to hit |
 | Place, use, eat | Right click | LT | Tap; hold to eat |
+| Shield | Right click | LT | Sneak |
 | Jump | Space | A | ▲ |
 | Sneak | Shift | B or right stick click (switches) | ▼ (switches) |
 | Sprint | Double-tap W, or Ctrl | Left stick click | Push the stick all the way |

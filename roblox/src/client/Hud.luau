@@ -94,6 +94,12 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	local fill = make("Frame", progress, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.accent, BorderSizePixel = 0 })
 	make("UICorner", fill, { CornerRadius = UDim.new(0.5, 0) })
 
+	-- How ready the next hit is
+	local charge = make("Frame", whole, { Name = "Charge", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 10), Size = UDim2.fromOffset(26, 4), BackgroundColor3 = Theme.panel, BackgroundTransparency = Theme.hudClear, BorderSizePixel = 0, Visible = false })
+	make("UICorner", charge, { CornerRadius = UDim.new(0.5, 0) })
+	local charged = make("Frame", charge, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.text, BorderSizePixel = 0 })
+	make("UICorner", charged, { CornerRadius = UDim.new(0.5, 0) })
+
 	-- Touch buttons
 	local buttons = make("Frame", gui, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false })
 	local function button(place: UDim2, size: number, sign: string): any
@@ -155,7 +161,7 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	local note = make("TextLabel", gui, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(0.8, 0, 0, 26), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 19, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
 	return setmetatable({
 		map = map, hung = nil :: any, now = { health = 20, food = 20 }, doing = {} :: any, riding = nil :: { number }?, screen = screen, xp = xpFill, level = level, title = title, sub = sub, line = line, titled = 0, lined = 0,
-		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, hurt = hurt, frost = frost, sneak = sneak,
+		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, charge = charge, charged = charged, hurt = hurt, frost = frost, sneak = sneak,
 		cover = cover, message = message, button = answer, note = note, noted = 0, named = 0, itemName = "", before = 20,
 	}, Hud)
 end
@@ -278,6 +284,23 @@ function Hud.digging(self: Hud, part: number?, at: Vector2?)
 	self.fill.Size = UDim2.fromScale(math.clamp(part, 0, 1), 1)
 	local top = if at then at + GuiService:GetGuiInset() else Vector2.zero -- fingers are counted from below the top bar
 	self.progress.Position = if at then UDim2.fromOffset(top.X, top.Y - 70) else UDim2.new(0.5, 0, 0.5, 18)
+end
+
+-- `part` of a full hit, or nil to hide it. `ready`: someone's in reach and it'd be as hard as it gets
+function Hud.charges(self: Hud, part: number?, ready: boolean)
+	self.charge.Visible = part ~= nil
+	self.charged.Size = UDim2.fromScale(part or 0, 1)
+	self.charged.BackgroundColor3 = if ready then Theme.accent else Theme.text
+end
+
+-- Which items can't be used for now, by name: since when and until when
+function Hud.waits(self: Hud, cooling: { [string]: { number } }, now: number)
+	for _, view in self.slots do
+		local c = if view.wants then cooling[view.wants] else nil
+		local left = if c then (c[2] - now) / (c[2] - c[1]) else 0
+		view.wait.Visible = left > 0
+		if left > 0 then view.wait.Size = UDim2.fromScale(1, math.min(left, 1)) end
+	end
 end
 
 function Hud.step(self: Hud)

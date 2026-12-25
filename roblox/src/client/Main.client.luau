@@ -6,12 +6,14 @@ local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local Loading = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("Loading")) :: any
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Aim = require(Shared.Aim)
 local Bag = require(Shared.Bag)
+local Hands = require(Shared.Hands)
 local Physics = require(Shared.Physics)
 local Quality = require(Shared.Quality)
 local Recipes = require(Shared.Recipes)
@@ -33,7 +35,7 @@ local Talk = require(script.Parent.Talk)
 local Window = require(script.Parent.Window)
 local Writer = require(script.Parent.Writer)
 
-local REACH, HIT_REACH = 4.5, 3
+local digs, hits, swift = 4.5, 3, 4 -- how far they reach, and how many full hits a second. The server says so if it's different
 local TICK = 1 / 20
 local PATIENCE = 20 -- seconds of loading before letting the player in anyway
 local player = Players.LocalPlayer :: Player
@@ -85,7 +87,14 @@ local slot, health, food, creative = 0, 20, 20, false
 local loading: number? = os.clock() -- since when; nil once there's a world to stand in
 local gone = false -- not in Minecraft right now
 local reason: number? = nil -- why it ended: the number of a text, see Words
-local usingItem, nextPlace = false, 0
+type Using = { item: Hands.Item, since: number, told: boolean? } -- told: the server has seen it too
+local using: Using? = nil
+local nextPlace = 0
+local struck, missed = 0, 0 -- when the charge for the next hit started, and until when a miss keeps them from hitting
+local inHand: string? = nil
+local cooling: { [string]: { number } } = {} -- what can't be used for now: since and until when
+local drawing = false -- the bar shows how far
+local usual, zoom, sense = 70, 1, 1 -- how wide they see, and how fast they turn
 type Dig = { x: number, y: number, z: number, started: number, ticks: number? }
 local dig: Dig? = nil
 local nextDig = 0
@@ -101,13 +110,23 @@ local boards = Boards.new(words, world.looks)
 local function item(): Bag.Item? -- in the hand
 	return bag:get(slot)
 end
+local function release()
+	if using then send("release") end
+	using = nil
+end
 local function showQuick()
 	hud:quick(function(n) return bag:get(n) end, slot, icons, world.looks, function(i: { any }): string return window:itemName(i) end)
 	local held, other = bag:get(slot), bag:get(40)
+	local name = if held then `{slot} {held[1]}` else nil
+	if name ~= inHand then -- something else in the hand has to charge first
+		inHand, struck = name, os.clock()
+		if using and using.item == held then using = nil end
+	end
 	hud:holds(maps, (held and held[5] and held[5].i) or (other and other[5] and other[5].i))
 	window.dirty = true
 end
 local function choose(n: number)
+	if n % 9 ~= slot then using = nil end -- puts it down without shooting
 	slot = n % 9
 	send("slot", slot)
 	showQuick()
@@ -126,19 +145,32 @@ local function towards(point: Vector2?): { number }
 	return { look.X, look.Y, look.Z }
 end
 local function target(s: Physics.State, point: Vector2?): Aim.Hit?
-	return Aim.find(world, eye(s), towards(point), REACH)
+	return Aim.find(world, eye(s), towards(point), digs)
 end
 -- An entity there, if no block is in front of it
-local function someone(s: Physics.State, point: Vector2?): number?
-	local who, far = entities:aim(eye(s), towards(point), HIT_REACH)
+local function someone(s: Physics.State, point: Vector2?, reach: number?): number?
+	local who, far = entities:aim(eye(s), towards(point), reach or hits)
 	local block = if who then target(s, point) else nil
 	return if block and block.distance < far then nil else who
 end
 
-local function place(s: Physics.State, hit: Aim.Hit, now: number)
+local function hands(): Hands.State
+	local arrows = false
+	for n = 0, 40 do
+		local i = bag:get(n)
+		if i and (Hands.shot(i[1]) or n == 40 and i[1] == "firework_rocket") then arrows = true end
+	end
+	local other = bag:get(40)
+	return { hungry = food < 20, creative = creative, arrows = arrows, shield = other ~= nil and other[1] == "shield", cooling = function(name)
+		local c = cooling[name]
+		return c ~= nil and os.clock() < c[2]
+	end }
+end
+
+local function place(s: Physics.State, hit: Aim.Hit, now: number, second: boolean?)
 	nextPlace = now + 0.2
-	send("use", hit.x, hit.y, hit.z, hit.face, hit.at[1], hit.at[2], hit.at[3])
-	local held = item()
+	send(if second then "use2" else "use", hit.x, hit.y, hit.z, hit.face, hit.at[1], hit.at[2], hit.at[3])
+	local held = if second then bag:get(40) else item()
 	local block = held and held[3]
 	if not block or block == 0 or not world.looks[block] then return end
 	if Aim.answers(world:look(hit.state).name) and not controls.sneaking then return end
@@ -159,33 +191,66 @@ end
 controls = Controls.new({
 	attack = function(point)
 		local s = playing()
-		local who = if s then someone(s, point) else nil
-		if who then send("hit", who) end
-		return who ~= nil
+		if not s then return false end
+		if using then return true end -- not while the hands are busy
+		local now, held = os.clock(), item()
+		if Hands.pokes(held) then
+			if point and not someone(s, point, digs) then return false end
+			if Hands.charge(now - struck, swift) >= 1 then
+				struck = now
+				send("stab") -- the server finds out who's in the way
+			end
+			return true
+		end
+		if now < missed then return true end
+		local who = someone(s, point)
+		if who then
+			struck = now
+			send("hit", who)
+			return true
+		end
+		if point or target(s, nil) then return false end
+		struck = now
+		if not creative then missed = now + 0.5 end
+		send("swing")
+		return true
 	end,
 	use = function(point)
 		local s = playing()
-		if not s then return end
+		if not s or using then return end
+		local now, main, other, state = os.clock(), item(), bag:get(40), hands()
+		local function alone(i: Hands.Item?, input: string): boolean
+			if not i or not Hands.alone(i, state) then return false end
+			send(input)
+			nextPlace = now + 0.2
+			if Hands.holds(i) then using = { item = i, since = now } end
+			return true
+		end
 		local who = someone(s, point)
 		if who then
 			send("interact", who)
+			if Hands.meets(entities:kind(who), main) then return end
+			if not alone(main, "item") then alone(other, "item2") end
 			return
 		end
 		local hit = target(s, point)
 		if hit then
-			place(s, hit, os.clock())
-			if Aim.answers(world:look(hit.state).name) and not controls.sneaking then return end
-		end
-		local held = item()
-		if held and held[3] == 0 then
-			usingItem = true
-			send("item")
-		end
+			local name = world:look(hit.state).name
+			place(s, hit, now)
+			if Aim.answers(name) and not (controls.sneaking and (main or other)) then return end
+			if main and Hands.on(main, name, state) then
+				if Hands.holds(main) then using = { item = main, since = now } end -- a brush
+				return
+			end
+			if alone(main, "item") then return end
+			if other and Hands.on(other, name, state) then
+				place(s, hit, now, true)
+				return
+			end
+		elseif alone(main, "item") then return end
+		alone(other, "item2")
 	end,
-	released = function()
-		if usingItem then send("release") end
-		usingItem = false
-	end,
+	released = release,
 	slot = choose,
 	turn = function(by) choose(slot + by) end,
 	drop = function(all)
@@ -366,7 +431,8 @@ local on: { [string]: (any) -> () } = {
 		window.book = nil
 		state = nil
 		dig = nil
-		usingItem = false
+		using = nil
+		table.clear(cooling)
 		controls:drop()
 		bag:open({})
 		window:hide()
@@ -397,7 +463,14 @@ local on: { [string]: (any) -> () } = {
 		local v = if state then state.velocity else nil
 		if state and v and not mount then state.velocity = if p.more then { x = v.x + p.v[1], y = v.y + p.v[2], z = v.z + p.v[3] } else { x = p.v[1], y = p.v[2], z = p.v[3] } end
 	end,
+	cool = function(c)
+		cooling[c.i] = if c.ticks > 0 then { os.clock(), os.clock() + c.ticks * TICK } else nil
+	end,
 	pace = function(p)
+		-- Eaten, thrown, or knocked aside: holding the button on starts the next one
+		if using then
+			if p.using then using.told = true elseif using.told then using = nil end
+		end
 		p.fly = pace.fly
 		pace = p
 	end,
@@ -426,6 +499,7 @@ local on: { [string]: (any) -> () } = {
 	end,
 	body = function(b)
 		hud:body(b)
+		digs, hits, swift = b.digs or 4.5, b.hits or 3, b.swift or 4
 		entities:side(b.team)
 	end,
 	bosses = function(b)
@@ -563,6 +637,7 @@ local function digging(s: Physics.State, now: number)
 	if not dig then
 		if now < nextDig then return end
 		dig = { x = hit.x, y = hit.y, z = hit.z, started = now }
+		struck = now
 		send("dig", hit.x, hit.y, hit.z, hit.face)
 		return
 	end
@@ -610,7 +685,16 @@ local function step(now: number)
 	local s = playing()
 	if s then
 		local held = item()
-		local moves = controls:moves(held ~= nil and held[4] == 1)
+		local moves = controls:moves(held ~= nil and Hands.holds(held) or using ~= nil)
+		if controls:device() == "touch" then -- no second button there: sneaking puts the shield up
+			local up = using ~= nil and using.item[1] == "shield"
+			local other = bag:get(40)
+			local shield = if held and held[1] == "shield" then held elseif other and other[1] == "shield" then other else nil
+			if moves.sneak and shield and not using and Hands.alone(shield, hands()) then
+				using = { item = shield, since = now }
+				send(if shield == held then "item" else "item2")
+			elseif up and not moves.sneak then release() end
+		end
 		local yaw, pitch = looking()
 		local sprint = moves.sprint and (food > 6 or creative)
 		before = s.position
@@ -654,10 +738,22 @@ local function step(now: number)
 		digging(after, now)
 		local power = if driven and driven.held then driven.power else 0
 		if power > 0 then hud:digging(power) elseif charging then hud:digging(nil) end
+		local drawn = if using then Hands.drawn(using.item, now - using.since) else nil
+		if drawn then hud:digging(drawn, controls.point) elseif drawing then hud:digging(nil) end
+		drawing = drawn ~= nil
+		local charge = Hands.charge(now - struck, swift)
+		local ready = charge >= 1 and swift < 4 and someone(after, nil) ~= nil
+		hud:charges(if held and (charge < 1 and swift < 4 or ready) then charge else nil, ready)
+		hud:waits(cooling, now)
 		charging = power > 0
-		if controls.using and not usingItem and now >= nextPlace and held and held[3] and held[3] ~= 0 then -- holding it down builds on
+		if controls.using and not using and now >= nextPlace then -- holding it down builds on, eats on, throws on
 			local hit = target(after, controls.point)
-			if hit then place(after, hit, now) end
+			if held and held[3] and held[3] ~= 0 then
+				if hit then place(after, hit, now) end
+			elseif not (hit and Aim.answers(world:look(hit.state).name)) and not someone(after, controls.point) then
+				local other = bag:get(40)
+				if held and Hands.alone(held, hands()) or other and Hands.alone(other, hands()) then controls.does.use(controls.point) end
+			end
 		end
 	end
 	if not s and soared > 0 then
@@ -725,6 +821,17 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 				if turned ~= 0 then camera.CFrame = CFrame.Angles(0, -math.rad(turned), 0) * camera.CFrame.Rotation end
 			end
 			shownYaw = facing
+		end
+		-- Drawing a bow narrows what they see, a spyglass much more
+		local drawn = if using and using.item[1] == "bow" then Hands.drawn(using.item, now - using.since) or 0 else 0
+		local spying = using ~= nil and using.item[1] == "spyglass"
+		local want = if spying then 0.1 else 1 - drawn * drawn * 0.15
+		if want ~= zoom or math.abs(camera.FieldOfView - usual * want) > 0.01 and want ~= 1 then
+			if zoom == 1 then usual, sense = camera.FieldOfView, UserInputService.MouseDeltaSensitivity end
+			zoom += (want - zoom) * math.min(1, dt * 15)
+			if math.abs(want - zoom) < 0.002 then zoom = want end
+			camera.FieldOfView = usual * zoom
+			UserInputService.MouseDeltaSensitivity = sense * (if spying then 0.15 else 1)
 		end
 		local at = renderer:at(x, y + eyesWere + (eyes - eyesWere) * part, z)
 		camera.CFrame = CFrame.new(at) * camera.CFrame.Rotation -- Roblox turned it, we place it

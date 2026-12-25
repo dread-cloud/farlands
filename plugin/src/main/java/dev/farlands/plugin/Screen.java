@@ -119,7 +119,7 @@ final class Screen {
     private final Map<String, Map<String, Long>> progress = new HashMap<>();
     private final Set<String> done = new HashSet<>();
 
-    private double most = 20, armor;
+    private double most = 20, armor, swift = 4, hits = 3, digs = 4.5;
     private float extra;
     private int air = 300, frozen;
     private int watching; // 1: the list of players, 2: advancements
@@ -273,9 +273,17 @@ final class Screen {
         else if (n == blocks.frozen && value instanceof Integer i) frozen = i;
     }
 
+    /** How many ticks after a hit the next is as hard as it gets. */
+    synchronized int charge() {
+        return (int) Math.min(100, Math.ceil(20 / Math.max(swift, 0.01)));
+    }
+
     synchronized void attribute(String name, double value) {
         if (name.equals("max_health")) most = value;
         else if (name.equals("armor")) armor = value;
+        else if (name.equals("attack_speed")) swift = value;
+        else if (name.equals("entity_interaction_range")) hits = value;
+        else if (name.equals("block_interaction_range")) digs = value;
     }
 
     synchronized void effect(Given e) {
@@ -440,6 +448,9 @@ final class Screen {
     private JsonObject body() {
         JsonObject e = new JsonObject();
         if (most != 20) e.addProperty("most", Math.round(most * 10) / 10.0);
+        if (Math.abs(swift - 4) > 1e-6) e.addProperty("swift", Math.round(swift * 1000) / 1000.0);
+        if (hits != 3) e.addProperty("hits", Math.round(hits * 100) / 100.0);
+        if (digs != 4.5) e.addProperty("digs", Math.round(digs * 100) / 100.0);
         if (extra > 0) e.addProperty("extra", Math.ceil(extra));
         if (armor > 0) e.addProperty("armor", Math.floor(armor));
         if (air < 300) e.addProperty("air", Math.max(0, Math.ceil(air / 30.0)) / 10);

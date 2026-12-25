@@ -8,14 +8,27 @@ local Bridge = {}
 Bridge.__index = Bridge
 Bridge.VERSION = 3
 Bridge.PER_SECOND = 7 -- Roblox allows 500 requests a minute; this is 420
+Bridge.MOST_PER_SECOND, Bridge.SPARE = 7.5, 4 -- with those that go early because someone clicked: at most 454 in a minute
 
 function Bridge.new(post: Post, encode: (any) -> string, decode: (string) -> any)
 	return setmetatable({
 		post = post, encode = encode, decode = decode,
 		batch = 0, ack = 0, retry = nil :: string?, failures = 0, waitUntil = 0, problem = nil :: string?,
+		spare = Bridge.SPARE, looked = 0, nextAt = 0, -- see due
 	}, Bridge)
 end
 export type Bridge = typeof(Bridge.new(nil :: any, nil :: any, nil :: any))
+
+-- Whether it's time for a request. `hurried`: someone did something they want to see the outcome of, so it goes at once
+-- instead of waiting for its turn, as long as there are requests to spare.
+function Bridge.due(self: Bridge, now: number, hurried: boolean): boolean
+	self.spare = math.min(Bridge.SPARE, self.spare + math.max(0, now - self.looked) * Bridge.MOST_PER_SECOND)
+	self.looked = now
+	if self.spare < 1 or not hurried and now < self.nextAt then return false end
+	self.spare -= 1
+	self.nextAt = now + 1 / Bridge.PER_SECOND
+	return true
+end
 
 -- True when the last request got through, so new inputs can go in the next one.
 function Bridge.ready(self: Bridge): boolean

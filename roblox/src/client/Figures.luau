@@ -16,7 +16,7 @@ local BUDGET = 0.003 -- seconds of each frame for making them
 local MOST = 60 -- pictures kept once nobody needs them
 
 type Track = { time: number, count: number, bones: { [number]: { CFrame } } }
-type Rig = { rest: { CFrame }, turns: { { number } }, idle: Track?, walk: Track?, hit: Track?, heads: boolean, hits: number }
+type Rig = { rest: { CFrame }, turns: { { number } }, idle: Track?, walk: Track?, hit: Track?, heads: boolean, hits: number, down: number, inwards: number }
 type Skin = { surface: SurfaceAppearance, image: EditableImage, users: number, used: number }
 type Thing = { part: BasePart, at: CFrame } -- something held, and where it is from the middle of the hand
 export type Body = {
@@ -24,10 +24,11 @@ export type Body = {
 	wings: { { part: BasePart, side: number, hinge: CFrame, at: CFrame } }, spread: { number }, -- see Mobs.spread
 	rig: Rig, scale: number, backwards: boolean, -- arrows and such turn the other way
 	poses: { CFrame },
+	arms: { number }, -- the bones with its right and left hand, 0 without
 }
 -- What it's doing: how long it has been there and walked in Minecraft's units, how fast it walks from 0 to 1, how far
--- its arm swung from 0 to 1 if it did, and where its head looks from its body
-export type Pose = { age: number, walked: number, speed: number, hit: number?, yaw: number, pitch: number }
+-- its arm swung from 0 to 1 if it did, where its head looks from its body, and which hand uses what (1 right, 2 left)
+export type Pose = { age: number, walked: number, speed: number, hit: number?, yaw: number, pitch: number, using: { any }? }
 
 local Figures = {}
 Figures.__index = Figures
@@ -149,14 +150,16 @@ local function rigOf(self: Figures, number: number): Rig
 	local made = self.rigs[number]
 	if made then return made end
 	local raw = self.mobs.rigs[number]
-	local rest, turns, heads = {}, {}, false
+	local rest, turns, heads, down, inwards = {}, {}, false, 1, 1
 	for i, b in raw.b do
 		rest[i] = CFrame.new(b[1] * self.studs / 1000, b[2] * self.studs / 1000, b[3] * self.studs / 1000)
 		turns[i] = { b[4] / 100, b[5] / 100 }
 		heads = heads or b[4] ~= 0
+		if b[5] ~= 0 then down = math.sign(b[5]) end
+		if b[4] ~= 0 then inwards = math.sign(b[4]) end
 	end
 	local hit = track(raw.a, self.studs)
-	local new: Rig = { rest = rest, turns = turns, idle = track(raw.i, self.studs), walk = track(raw.w, self.studs), hit = hit, heads = heads, hits = (if hit then hit.time else 6) / 20 }
+	local new: Rig = { rest = rest, turns = turns, idle = track(raw.i, self.studs), walk = track(raw.w, self.studs), hit = hit, heads = heads, hits = (if hit then hit.time else 6) / 20, down = down, inwards = inwards }
 	self.rigs[number] = new
 	return new
 end
@@ -215,10 +218,10 @@ local function hold(self: Figures, body: Body, raw: any, name: string, look: Wor
 	end
 end
 
-local FEET: Rig = { rest = { CFrame.identity }, turns = { { 0, 0 } }, idle = nil, walk = nil, hit = nil, heads = false, hits = 0.3 }
+local FEET: Rig = { rest = { CFrame.identity }, turns = { { 0, 0 } }, idle = nil, walk = nil, hit = nil, heads = false, hits = 0.3, down = 1, inwards = 1 }
 
 local function blank(rig: Rig, scale: number): Body
-	return { parts = {}, bones = {}, at = {}, surfaces = {}, skins = {}, wings = {}, spread = Mobs.spread(false, false, 0), rig = rig, scale = scale, backwards = false, poses = table.create(#rig.rest, CFrame.identity) }
+	return { parts = {}, bones = {}, at = {}, surfaces = {}, skins = {}, wings = {}, spread = Mobs.spread(false, false, 0), rig = rig, scale = scale, backwards = false, poses = table.create(#rig.rest, CFrame.identity), arms = { 0, 0 } }
 end
 
 -- Whatever it takes to make a body, when it's this one's turn. `done` gets nil if it can't be made.
@@ -245,6 +248,7 @@ function Figures.dress(self: Figures, name: string, kind: string, look: any, hel
 		-- Minecraft has real models for babies, so they aren't simply half as big
 		local body = blank(rigOf(self, model.r), (look.s or 1) * (if look.b and string.find(name, "_baby") then 2 else 1))
 		body.backwards = model.f == 1
+		body.arms = { if model.h then model.h[1] else 0, if model.o then model.o[1] else 0 }
 		local ok, problem = pcall(function()
 			for _, piece in Mobs.pieces(model, kind, look) do
 				local layers = Mobs.layers(piece.textures, look, self.textures)
@@ -309,6 +313,10 @@ local function sample(frames: { CFrame }, at: number): CFrame -- `at` in frames,
 	return frames[i % count + 1]:Lerp(frames[(i + 1) % count + 1], at - i)
 end
 
+-- How far each arm is raised (1 straight ahead) and turned inwards, for the hand that's busy and the other one. Nil: as it was
+type Arms = { number }
+local ARMS: { [string]: Arms } = { bow = { 1, 0.1, 1, 0.5 }, crossbow = { 0.95, 0.3, 0.95, 0.6 }, shield = { 0.6, 0.5 }, trident = { 1.9, 0 }, spyglass = { 1.2, 0.25 }, goat_horn = { 1, 0.5 } }
+
 -- Where all of its bones are, in studs from its feet
 function Figures.pose(_: Figures, body: Body, pose: Pose)
 	local rig = body.rig
@@ -323,6 +331,16 @@ function Figures.pose(_: Figures, body: Body, pose: Pose)
 		if frames then cf = cf:Lerp(sample(frames, walkAt), pose.speed) end
 		frames = hit and hit.bones[bone]
 		if frames and hit then cf = sample(frames, math.min(pose.hit :: number, 0.999) * hit.count) end
+		local busy = pose.using
+		local arms = if busy then ARMS[busy[2]] else nil
+		local arm = if arms then table.find(body.arms, bone) else nil
+		if arms and busy and arm then
+			local n = if arm == busy[1] then 1 else 3
+			if arms[n] then
+				-- An arm hangs down, so what turns the head down turns it back
+				cf = CFrame.new(rest.Position) * CFrame.Angles(0, (if arm == 1 then 1 else -1) * arms[n + 1] * rig.inwards, 0) * CFrame.Angles(rig.down * (-arms[n] * math.pi / 2 + (if busy[2] == "shield" then 0 else pose.pitch)), 0, 0) * rest.Rotation
+			end
+		end
 		local turn = rig.turns[bone]
 		if turn[1] ~= 0 or turn[2] ~= 0 then cf *= CFrame.Angles(0, turn[1] * pose.yaw, 0) * CFrame.Angles(turn[2] * pose.pitch, 0, 0) end
 		body.poses[bone] = if body.scale == 1 then cf else CFrame.new(cf.Position * body.scale) * cf.Rotation

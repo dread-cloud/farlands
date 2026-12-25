@@ -2,6 +2,7 @@
 -- Other players and mobs, gliding between updates. Figures makes their bodies if the game has shapes for them;
 -- otherwise, and for what it doesn't know, they're plain boxes in the right size and colour, which don't show what they
 -- hold and wear (`look.w`).
+local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -20,7 +21,7 @@ local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("The
 local STUDS = Renderer.STUDS
 
 -- See docs/protocol.md, `look`
-type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }?, r: number?, y: { number }?, q: { any }?, m: { any }? }
+type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }?, r: number?, y: { number }?, q: { any }?, m: { any }?, u: number? }
 type Figure = {
 	kind: string, model: Model, at: { number }, to: { number }, width: number, height: number, -- as Minecraft gives them
 	wide: number, tall: number, -- with its size taken into account
@@ -306,7 +307,28 @@ function Entities.look(self: Entities, id: number, look: Look)
 	if not same then build(self, f) else name(self, f) end
 end
 
--- 1 swung, 2 got hurt, 3 died
+-- Little sparks where it was hit well
+local function sparks(f: Figure, colour: Color3)
+	local feet = f.model.PrimaryPart
+	if not feet then return end
+	local at = Instance.new("Attachment")
+	at.Position = Vector3.new(0, f.tall / 2 * STUDS, 0)
+	local e = Instance.new("ParticleEmitter")
+	e.Enabled = false
+	e.Color = ColorSequence.new(colour)
+	e.LightEmission = 0.6
+	e.Lifetime = NumberRange.new(0.3, 0.6)
+	e.Speed = NumberRange.new(4, 9)
+	e.SpreadAngle = Vector2.new(180, 180)
+	e.Acceleration = Vector3.new(0, -14, 0)
+	e.Size = NumberSequence.new(0.35, 0)
+	e.Parent = at
+	at.Parent = feet
+	e:Emit(14)
+	Debris:AddItem(at, 1)
+end
+
+-- 1 swung, 2 got hurt, 3 died, 4 hit where it hurts, 5 hit by something enchanted
 function Entities.act(self: Entities, id: number, what: number)
 	local f = self.figures[id]
 	if not f then return end
@@ -316,7 +338,8 @@ function Entities.act(self: Entities, id: number, what: number)
 		f.red = now + 0.3
 		for part in f.parts do part.Color = Theme.bad end
 		if f.body and self.bodies then self.bodies:tint(f.body, Theme.bad) end
-	else f.dead = now end
+	elseif what == 3 then f.dead = now
+	else sparks(f, if what == 5 then Theme.magic else Theme.accent) end
 end
 
 function Entities.word(self: Entities, id: number)
@@ -341,6 +364,11 @@ end
 function Entities.part(self: Entities, id: number): BasePart?
 	local f = self.figures[id]
 	return f and f.model.PrimaryPart
+end
+
+function Entities.kind(self: Entities, id: number): string
+	local f = self.figures[id]
+	return if f then f.kind else ""
 end
 
 -- What the player can't walk through
@@ -433,6 +461,13 @@ local function stride(f: Figure, body: Figures.Body, dx: number, dz: number, dt:
 	end
 	local turned = between(f.facing, f.at[4])
 	f.facing += turned - math.clamp(turned, -50, 50)
+end
+
+-- Which hand is busy, and with what
+local function aims(l: Look): { any }?
+	local hand = l.u
+	local held = if hand and l.w then l.w[if hand == 1 then "main_hand" else "off_hand"] else nil
+	return if held then { hand, held[1] } else nil
 end
 
 function Entities.step(self: Entities, dt: number)
@@ -528,7 +563,7 @@ function Entities.step(self: Entities, dt: number)
 			if away < 24 or (self.turn + id) % (if away < 48 then 3 else 8) == 0 or body.poses[1] == CFrame.identity then
 				local swing = if f.swung then (now - f.swung) / body.rig.hits else 1
 				local steady = body.backwards or not body.rig.heads
-				bodies:pose(body, { age = f.age, walked = f.stride, speed = f.speed, hit = if swing < 1 then swing else nil, yaw = if steady then 0 else math.rad(between(f.facing, at[4])), pitch = if gliding then -math.pi / 4 else math.rad(at[5]) })
+				bodies:pose(body, { age = f.age, walked = f.stride, speed = f.speed, hit = if swing < 1 then swing else nil, yaw = if steady then 0 else math.rad(between(f.facing, at[4])), pitch = if gliding then -math.pi / 4 else math.rad(at[5]), using = aims(f.look) })
 			end
 			bodies:place(body, cf, moving, places)
 			table.insert(moving, f.model.PrimaryPart :: BasePart)

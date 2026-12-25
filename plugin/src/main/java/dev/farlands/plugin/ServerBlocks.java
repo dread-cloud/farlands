@@ -33,7 +33,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final String[] items;
     private final int[] itemBlocks;
     private final boolean[] hides;
-    private final boolean[] held;
+    private final int[] uses;
     private final int[] lasts;
     private final boolean[] glides;
     private final int[] most;
@@ -109,7 +109,8 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         Method itemById = Class.forName("net.minecraft.core.IdMap").getMethod("byId", int.class);
         items = new String[(int) Class.forName("net.minecraft.core.IdMap").getMethod("size").invoke(itemNames)];
         itemBlocks = new int[items.length];
-        held = new boolean[items.length];
+        uses = new int[items.length];
+        Class<?> itemClass = Class.forName("net.minecraft.world.item.Item"), hand = Class.forName("net.minecraft.world.InteractionHand");
         lasts = new int[items.length];
         glides = new boolean[items.length];
         most = new int[items.length];
@@ -121,7 +122,16 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
             items[i] = path(key.invoke(itemNames, item));
             itemBlocks[i] = (int) idOf.invoke(null, usual.invoke(blockOf.invoke(null, item)));
             Material material = Material.matchMaterial(items[i]);
-            held[i] = material != null && material.isEdible() || HELD.contains(items[i]) || items[i].endsWith("spear");
+            boolean edible = material != null && material.isEdible();
+            if (edible || HELD.contains(items[i]) || items[i].endsWith("spear")) uses[i] = HOLD | AIR;
+            if (item.getClass().getMethod("use", Class.forName("net.minecraft.world.level.Level"), Class.forName("net.minecraft.world.entity.player.Player"), hand).getDeclaringClass() != itemClass) uses[i] |= AIR;
+            if (item.getClass().getMethod("useOn", Class.forName("net.minecraft.world.item.context.UseOnContext")).getDeclaringClass() != itemClass) uses[i] |= BLOCK;
+            if (material != null && material.isItem()) {
+                var worn = material.getDefaultData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE);
+                if (worn != null && worn.swappable()) uses[i] |= AIR;
+                var food = material.getDefaultData(io.papermc.paper.datacomponent.DataComponentTypes.FOOD);
+                if (food != null && !food.canAlwaysEat()) uses[i] |= HUNGRY;
+            }
             lasts[i] = material == null ? 0 : material.getMaxDurability();
             glides[i] = material != null && material.isItem() && material.hasDefaultData(io.papermc.paper.datacomponent.DataComponentTypes.GLIDER);
             most[i] = material == null ? 64 : material.getMaxStackSize();
@@ -269,9 +279,14 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         return state >= 0 && state < stateCount ? hides[state] : true;
     }
 
-    /** Whether the item is used by holding the button down: eating, drawing a bow, blocking. */
-    boolean held(int item) {
-        return item >= 0 && item < held.length && held[item];
+    static final int HOLD = 1, AIR = 2, BLOCK = 4, HUNGRY = 8;
+
+    /**
+     * What the use button does with it: 1 it's held down (eating, drawing a bow, blocking), 2 it does something by
+     * itself, 4 it does something to blocks, 8 only for who's hungry. Together, as one number.
+     */
+    int uses(int item) {
+        return item >= 0 && item < uses.length ? uses[item] : 0;
     }
 
     /** Whether it's for gliding, unless this one was made different. */

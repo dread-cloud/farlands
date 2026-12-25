@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import org.cloudburstmc.math.vector.Vector3d;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Animation;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.protocol.data.game.PlayerListEntry;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.EntityEvent;
@@ -254,6 +255,10 @@ final class Creatures {
                 if (s.riders.length > 0) carry(p.getEntityId(), s);
             }
             case ClientboundSwingAnimationPacket p -> host.act(id, p.getEntityId(), 1);
+            case ClientboundAnimatePacket p -> {
+                if (p.getAnimation() == Animation.CRITICAL_HIT) host.act(id, p.getEntityId(), 4);
+                else if (p.getAnimation() == Animation.MAGIC_CRITICAL_HIT) host.act(id, p.getEntityId(), 5);
+            }
             case ClientboundHurtAnimationPacket p -> host.act(id, p.getId(), 2);
             case ClientboundDamageEventPacket p -> host.act(id, p.getEntityId(), 2);
             case ClientboundEntityEventPacket p -> {
@@ -325,6 +330,10 @@ final class Creatures {
             return;
         }
         if (blocks.kinds.read(s.type, s.known, n, value, s.look)) return;
+        if (n == blocks.hands && s.headed && value instanceof Byte b) { // which hand is busy: eating, blocking, aiming
+            if ((b & 1) == 0) s.look.remove("u");
+            else s.look.addProperty("u", (b & 2) == 0 ? 1 : 2);
+        }
         if (n == blocks.flags && value instanceof Byte b) flag(s.look, "h", (b & 0x20) != 0); // can't be seen
         else if (n == blocks.name && value instanceof Optional<?> o) name(s, o.orElse(null));
         else if (n == blocks.name && (value == null || value instanceof Component)) name(s, value);

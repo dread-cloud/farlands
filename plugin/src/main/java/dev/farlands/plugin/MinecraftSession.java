@@ -89,6 +89,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     /** More waiting movement than this and we play two per tick to catch up (Paper allows short bursts). */
     private static final Set<String> ANNOUNCERS = Set.of("Server", "Rcon", "@");
     private static final int BACKLOG = 6;
+    private static final Set<String> HURRIED = Set.of("hit", "stab", "use", "use2", "item", "item2", "interact", "interact2", "dig");
     private static final double USUAL_SPEED = 0.1;
     private static final Key SPRINTING = Key.key("sprinting"); // Roblox adds that itself
 
@@ -137,6 +138,8 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private Vector3i digging;
     private Direction digFace;
     private int digTicks = -1; // -1: not known yet
+    private int hitAgo = 1000, hitMoves = 1000; // ticks, and steps they made, since they last hit
+    private int drawAgo = 1000, drawMoves = 1000; // the same since they began to use something
 
     private boolean spinning; // with a trident
     private boolean gliding; // as the server last said
@@ -195,10 +198,17 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         synchronized (inputs) {
             if (!inWorld || !loaded || closed) return;
             long moves = inputs.stream().filter(i -> moves(i)).count();
-            int steps = moves > BACKLOG ? 2 : 1;
+            int steps = Math.max(moves > BACKLOG ? 2 : 1, hurry());
+            hitAgo++;
+            drawAgo++;
             if (asked > 0 && --asked == 0 && !gliding) glide(false); // it said no, or a plugin did
             for (int i = 0; i < steps; i++) {
                 while (!inputs.isEmpty()) {
+                    // A bow is drawn for as long as they drew it, also when their steps came in a bunch
+                    if (drawAgo < drawMoves && inputs.getFirst().get(0).getAsString().equals("release")) {
+                        steps = 0;
+                        break;
+                    }
                     if (play(inputs.removeFirst())) break;
                 }
                 if (i == 0 && digging != null && digTicks >= 0 && digTicks-- == 0) {
@@ -236,8 +246,32 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         host.tell(id, "pace", e, true);
     }
 
+    /**
+     * Steps come in bunches and are played one each tick, so a click at the end of a bunch would wait for all before
+     * it. Plays those at once instead, unless that brings two hits closer together than they were: the time between
+     * them decides how hard they are, until it's enough for a full one.
+     *
+     * @return how many steps to play in this tick
+     */
+    private int hurry() {
+        int before = 0, all = 0, full = screen.charge();
+        for (JsonArray i : inputs) {
+            String kind = i.get(0).getAsString();
+            if (moves(i)) before++;
+            else if (HURRIED.contains(kind)) {
+                if ((kind.equals("hit") || kind.equals("stab")) && hitAgo < full && hitAgo < hitMoves + before) break;
+                all = before + 1;
+            }
+        }
+        return Math.min(all, BACKLOG);
+    }
+
     /** @return whether it was a movement */
     private boolean play(JsonArray in) {
+        if (moves(in)) {
+            hitMoves++;
+            drawMoves++;
+        }
         switch (in.get(0).getAsString()) {
             case "watch" -> screen.watch(in.get(1).getAsInt());
             case "move" -> {
@@ -306,19 +340,30 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                     host.tell(id, "dig", e, true);
                 });
             }
-            case "use" -> {
-                send(new ServerboundUseItemOnPacket(block(in), Direction.VALUES[in.get(4).getAsInt()], Hand.MAIN_HAND,
+            case "use", "use2" -> {
+                send(new ServerboundUseItemOnPacket(block(in), Direction.VALUES[in.get(4).getAsInt()], in.get(0).getAsString().equals("use") ? Hand.MAIN_HAND : Hand.OFF_HAND,
                         in.get(5).getAsFloat(), in.get(6).getAsFloat(), in.get(7).getAsFloat(), false, false, ++sequence));
-                send(ServerboundPunchPacket.INSTANCE);
+                // No swing: the server does that if it was of any use, and one from us would start the charge for the next hit over
             }
             case "hit" -> { // Minecraft checks the reach and how long since the last one
                 send(new ServerboundAttackPacket(in.get(1).getAsInt()));
                 send(ServerboundPunchPacket.INSTANCE);
+                hitAgo = hitMoves = 0;
             }
-            case "interact" -> send(new ServerboundInteractPacket(in.get(1).getAsInt(), Hand.MAIN_HAND, Vector3d.from(0, 0.5, 0), (pressed & 2) != 0));
+            case "swing" -> send(ServerboundPunchPacket.INSTANCE); // at nothing
+            case "stab" -> { // with a spear: the server finds out who's in the way
+                send(new ServerboundPlayerActionPacket(PlayerAction.STAB, Vector3i.ZERO, Direction.DOWN, 0));
+                hitAgo = hitMoves = 0;
+            }
+            case "interact", "interact2" -> send(new ServerboundInteractPacket(in.get(1).getAsInt(), in.get(0).getAsString().equals("interact") ? Hand.MAIN_HAND : Hand.OFF_HAND, Vector3d.from(0, 0.5, 0), (pressed & 2) != 0));
             case "item" -> {
+                drawAgo = drawMoves = 0;
                 send(new ServerboundUseItemPacket(Hand.MAIN_HAND, ++sequence, yaw, pitch));
                 windows.draft(held);
+            }
+            case "item2" -> {
+                drawAgo = drawMoves = 0;
+                send(new ServerboundUseItemPacket(Hand.OFF_HAND, ++sequence, yaw, pitch));
             }
             case "book" -> windows.write(in, held);
             case "sign" -> sign(in);

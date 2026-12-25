@@ -4,10 +4,13 @@
 local Inputs = {}
 Inputs.MAX = 40 -- in one message
 
-local COUNT: { [string]: number } = { move = 6, ride = 7, leap = 1, inside = 0, glide = 1, watch = 1, use = 7, dig = 4, undig = 0, slot = 1, teleported = 1, respawn = 0, hit = 1, interact = 1, item = 0, release = 0, drop = 1, swap = 0,
+local COUNT: { [string]: number } = { move = 6, ride = 7, leap = 1, inside = 0, glide = 1, watch = 1, use = 7, use2 = 7, dig = 4, undig = 0, slot = 1, teleported = 1, respawn = 0, hit = 1, swing = 0, stab = 0, interact = 1, interact2 = 1, item = 0, item2 = 0, release = 0, drop = 1, swap = 0,
 	press = 3, quick = 2, carry = 4, throw = 3, make = 3, close = 1, pick = 3, power = 3, page = 2, create = 3, fly = 1, copy = 3, phrase = 1, name = 2 }
 local WINDOWS: { [string]: boolean } = { press = true, quick = true, carry = true, throw = true, make = true, close = true, pick = true, power = true, page = true, create = true, fly = true, phrase = true, watch = true }
 local LAST: { [string]: number } = { carry = 2, pick = 2, power = 6, page = 200, create = 99, press = 1, throw = 1, make = 1, fly = 1, phrase = 24, watch = 2 } -- the most its last number can be
+
+-- What they want to see the outcome of right away
+Inputs.HURRIED = { hit = true, stab = true, use = true, use2 = true, item = true, item2 = true, interact = true, interact2 = true, dig = true, press = true, quick = true, carry = true, make = true, pick = true } :: { [string]: boolean }
 
 local function whole(n: number, low: number, high: number): boolean
 	return n % 1 == 0 and n >= low and n <= high
@@ -61,18 +64,18 @@ function Inputs.check(input: any): { any }?
 	end
 	for i = 2, count + 1 do
 		local n = input[i]
-		if type(n) ~= "number" or n ~= n or math.abs(n) > (if kind == "hit" or kind == "interact" then 2 ^ 31 else 3e7) then return nil end
+		if type(n) ~= "number" or n ~= n or math.abs(n) > (if kind == "hit" or kind == "interact" or kind == "interact2" then 2 ^ 31 else 3e7) then return nil end
 		copy[i] = n
 	end
 	if kind == "move" and not whole(copy[7], 0, 15) then return nil end
 	if kind == "ride" and not whole(copy[8], 0, 511) then return nil end
 	if kind == "leap" and not whole(copy[2], 0, 100) then return nil end
-	if kind == "dig" or kind == "use" or kind == "copy" then
+	if kind == "dig" or kind == "use" or kind == "use2" or kind == "copy" then
 		if not (whole(copy[2], -3e7, 3e7) and whole(copy[3], -3e7, 3e7) and whole(copy[4], -3e7, 3e7)) then return nil end
 		if kind ~= "copy" and not whole(copy[5], 0, 5) then return nil end
 	end
 	if kind == "slot" and not whole(copy[2], 0, 8) then return nil end
-	if (kind == "hit" or kind == "interact") and not whole(copy[2], 0, 2 ^ 31 - 1) then return nil end
+	if (kind == "hit" or kind == "interact" or kind == "interact2") and not whole(copy[2], 0, 2 ^ 31 - 1) then return nil end
 	if kind == "drop" and not whole(copy[2], 0, 1) then return nil end
 	if WINDOWS[kind] then -- all whole and small: a window, slots or a recipe, and which or how many
 		for i = 2, count + 1 do

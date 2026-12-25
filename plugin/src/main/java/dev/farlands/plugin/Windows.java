@@ -43,6 +43,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.recipe.display.ShapelessCra
 import org.geysermc.mcprotocollib.protocol.data.game.recipe.display.slot.*;
 import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundUpdateTagsPacket;
 import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundRegistryDataPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundCooldownPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookAddPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookRemovePacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundUpdateRecipesPacket;
@@ -342,8 +343,17 @@ final class Windows {
     // ---- from Minecraft ----
 
     /** @return whether the packet was for us */
+    /** Nothing can be done with these for a while: an ender pearl just thrown, a shield an axe knocked aside. */
+    private void cools(ClientboundCooldownPacket p) {
+        JsonObject e = new JsonObject();
+        e.addProperty("i", p.getCooldownGroup().value());
+        e.addProperty("ticks", p.getCooldownTicks());
+        host.tell(id, "cool", e, false);
+    }
+
     synchronized boolean receive(Packet packet) {
         switch (packet) {
+            case ClientboundCooldownPacket p -> cools(p);
             case ClientboundContainerSetContentPacket p -> {
                 if (p.getContainerId() == 0) ownState = p.getStateId();
                 else if (p.getContainerId() == window) {
@@ -495,7 +505,10 @@ final class Windows {
     synchronized int magic(String name, int held) {
         ItemStack i = mine[held];
         DataComponents own = i == null ? null : i.getDataComponentsPatch();
-        ItemEnchantments all = own == null ? null : own.get(DataComponentTypes.ENCHANTMENTS);
+        return magic(name, own == null ? null : own.get(DataComponentTypes.ENCHANTMENTS));
+    }
+
+    private int magic(String name, ItemEnchantments all) {
         if (all == null) return 0;
         for (var e : all.getEnchantments().entrySet()) if (e.getKey() < enchantments.size() && enchantments.get(e.getKey()).equals(name)) return e.getValue();
         return 0;
@@ -725,16 +738,20 @@ final class Windows {
         set.add(one);
     }
 
-    /** name, count, the block it places or 0, 1 if it's used by holding the button, and anything special about it */
+    /** name, count, the block it places or 0, what using it does (see ServerBlocks.uses), and anything special about it */
     private void describe(JsonArray one, ItemStack i) {
         one.add(blocks.item(i.getId()));
         one.add(i.getAmount());
         int block = blocks.blockOf(i.getId());
         if (block != 0) host.describe(block);
         one.add(block);
-        one.add(blocks.held(i.getId()) ? 1 : 0);
         DataComponents c = i.getDataComponentsPatch() == null ? new DataComponents(Map.of()) : i.getDataComponentsPatch();
+        List<ItemStack> loaded = c.get(DataComponentTypes.CHARGED_PROJECTILES);
+        boolean ready = loaded != null && !loaded.isEmpty();
+        one.add(ready ? ServerBlocks.AIR : blocks.uses(i.getId())); // a loaded crossbow goes off at once
         JsonObject more = new JsonObject();
+        if (ready) more.addProperty("z", 1);
+        else if (blocks.item(i.getId()).equals("crossbow")) more.addProperty("u", Math.max(0, 25 - 5 * magic("Quick Charge", c.get(DataComponentTypes.ENCHANTMENTS))));
         Component name = c.get(DataComponentTypes.CUSTOM_NAME);
         String called = text(name != null ? name : c.get(DataComponentTypes.ITEM_NAME), 60);
         if (called != null) more.addProperty("n", called);

@@ -182,6 +182,9 @@ roblox.implementMethod("ReplicatedFirst", "RemoveDefaultLoadingScreen", function
 local played: { { any } } = {}
 roblox.implementMethod("Sound", "Play", function(self: any) table.insert(played, { self.SoundId, self.PlaybackSpeed, self.Volume, self.Parent }) end)
 roblox.implementMethod("Sound", "Stop", function() end)
+local sparked = 0
+roblox.implementMethod("ParticleEmitter", "Emit", function(_: any, n: number) sparked += n end)
+roblox.implementMethod("Debris", "AddItem", function(_: any, thing: any) thing:Destroy() end)
 local chats = place:GetService("TextChatService")
 local bubbleChat = new("BubbleChatConfiguration", chats, { Name = "BubbleChatConfiguration" })
 local typingIn = new("ChatInputBarConfiguration", chats, { Name = "ChatInputBarConfiguration", IsFocused = false })
@@ -194,6 +197,7 @@ roblox.implementMethod("Players", "GetPlayerByUserId", function(_: any, id: numb
 local focused: any = nil
 local input = place:GetService("UserInputService")
 input.PreferredInput = Enum.PreferredInput.KeyboardAndMouse
+input.MouseDeltaSensitivity = 1
 local down: { [any]: boolean } = {}
 local function isDown(_: any, ...: any): boolean
 	for _, code in { ... } do if down[tostring(code)] then return true end end
@@ -336,7 +340,7 @@ local env: { [string]: any } = {
 	TweenInfo = { new = function() return {} end },
 	warn = function(...) print("  the game warned:", ...) end,
 }
-for _, name in { "CFrame", "Content", "Color3", "Enum", "Instance", "UDim", "UDim2", "Vector2", "Vector3", "ColorSequence" } do env[name] = roblox[name] end
+for _, name in { "CFrame", "Content", "Color3", "Enum", "Instance", "UDim", "UDim2", "Vector2", "Vector3", "ColorSequence", "NumberRange", "NumberSequence" } do env[name] = roblox[name] end
 local loaded: { [string]: any } = {}
 local stick = Vector3.zero
 local function run(module: any): any
@@ -527,6 +531,89 @@ check("hits the cow, not the ground", (took("hit") or {})[2] == 5 and took("dig"
 press(Enum.UserInputType.MouseButton1, false)
 tell({ "move", { 5, { 30, 1, 30, 90, 0 } } }, { "despawn", 6 })
 frames(30)
+
+-- Fighting: the charge, a miss, two hands, a bow, waiting
+do
+	local whole, right, left = screen("FarlandsScreen"), Enum.UserInputType.MouseButton2, Enum.UserInputType.MouseButton1
+	local function click(button: any)
+		press(button, true)
+		frames(2)
+		press(button, false)
+		frames(4)
+	end
+	local function drain() for _, n in { "hit", "swing", "stab", "use", "use2", "item", "item2", "release", "dig", "undig", "interact" } do took(n) end end
+	local function give(set: { any }) tell({ "items", { w = 0, set = set } }) end
+	give({ { 0, "iron_sword", 1, 0, 0 }, { 40, "shield", 1, 0, 3 } })
+	tell({ "body", { swift = 1.6 } }, { "spawn", { e = 7, k = "zombie", at = { 24, 1, 22, 0, 0 }, wide = 0.6, tall = 1.95 } })
+	key(Enum.KeyCode.One)
+	frames(60)
+	check("full and in reach: ready", whole.Charge.Visible)
+	drain()
+	click(left)
+	check("a hit", (took("hit") or {})[2] == 7)
+	frames(6)
+	local part = whole.Charge:FindFirstChildWhichIsA("Frame").Size.X.Scale
+	check("charges after it", whole.Charge.Visible and part > 0.05 and part < 0.9, part)
+	press(right, true)
+	frames(6)
+	check("a zombie doesn't stop the shield in the other hand", took("item2") ~= nil and took("item") == nil)
+	click(left)
+	check("no hitting behind it", took("hit") == nil)
+	press(right, false)
+	frames(6)
+	check("down again", took("release") ~= nil)
+	tell({ "despawn", 7 })
+	camera.CFrame = roblox.CFrame.Angles(math.rad(60), 0, 0)
+	frames(6)
+	drain()
+	click(left)
+	check("swings at the air", took("swing") ~= nil and took("hit") == nil)
+	click(left)
+	check("and not again at once", took("swing") == nil)
+	frames(40)
+	give({ { 0, "bow", 1, 0, 3 }, { 9, "arrow", 5, 0, 0 } })
+	frames(4)
+	drain()
+	press(right, true)
+	frames(50)
+	check("draws the bow, not the shield", took("item") ~= nil and took("item2") == nil)
+	check("and sees less around it", camera.FieldOfView < 69, camera.FieldOfView)
+	press(right, false)
+	frames(60)
+	check("shoots", took("release") ~= nil and math.abs(camera.FieldOfView - 70) < 0.01, camera.FieldOfView)
+	press(right, true)
+	frames(10)
+	took("item")
+	key(Enum.KeyCode.Three)
+	frames(6)
+	check("putting it away doesn't shoot", took("release") == nil)
+	press(right, false)
+	frames(6)
+	give({ { 0, "ender_pearl", 5, 0, 2 }, { 40 } })
+	key(Enum.KeyCode.One)
+	frames(6)
+	drain()
+	click(right)
+	check("throws a pearl", took("item") ~= nil)
+	tell({ "cool", { i = "ender_pearl", ticks = 20 } })
+	frames(12)
+	click(right)
+	check("not two in a row", took("item") == nil)
+	frames(70)
+	click(right)
+	check("but later", took("item") ~= nil)
+	give({ { 0, "iron_spear", 1, 0, 3 } })
+	frames(70)
+	drain()
+	click(left)
+	click(left)
+	check("a spear pokes, once it's ready again", took("stab") ~= nil and took("hit") == nil and took("swing") == nil)
+	give({ { 0, "stone", 64, 1, 4 } })
+	tell({ "body", {} })
+	frames(12)
+	check("fists and blocks don't show a charge", not whole.Charge.Visible)
+	drain()
+end
 
 -- Placing
 key(Enum.KeyCode.One)
@@ -966,6 +1053,9 @@ if bodies then
 	local usual = shape(zombie)
 	tell({ "act", { 65, 1 } })
 	frames(8)
+	tell({ "act", { 65, 4 } })
+	frames(1)
+	check("sparks when it's hit well", sparked > 0)
 	check("swings its arm", math.abs(shape(zombie) - usual) > 0.05, shape(zombie) - usual)
 	frames(60)
 	usual = shape(zombie)
@@ -1008,6 +1098,22 @@ if bodies then
 	check("falling blocks are blocks", #parts(thing(8, 1, 20)) == 1 and math.abs(parts(thing(8, 1, 20))[1].Size.Y - STUDS) < 0.01)
 	check("arrows point the other way", thing(6, 1, 20).PrimaryPart.CFrame.LookVector.X > 0.9, thing(6, 1, 20).PrimaryPart.CFrame.LookVector)
 	check("players have a body", #parts(thing(4, 1, 20)) > 1)
+	do -- Aiming: straight ahead, not behind them
+		local function ahead(): number
+			local m, most = thing(4, 1, 20), -math.huge
+			for _, p in parts(m) do most = math.max(most, -(m.PrimaryPart.CFrame:Inverse() * p.CFrame).Position.Z) end
+			return most
+		end
+		local bow = { k = { "steve", "slim" }, w = { main_hand = { "bow", 0 } } }
+		tell({ "move", { 70, { 4, 1, 20, 90, 0 } } }, { "look", { e = 70, l = bow } })
+		frames(60)
+		local before = ahead()
+		bow = table.clone(bow)
+		bow.u = 1
+		tell({ "look", { e = 70, l = bow } })
+		frames(20)
+		check("holds a bow out in front", ahead() > before + 0.4, `{before} {ahead()}`)
+	end
 	for e = 67, 70 do tell({ "despawn", e }) end
 	if shots then -- a line of them, for looking at
 		local function wears(m: string): any return { helmet = { m .. "_helmet", 0 }, chestplate = { m .. "_chestplate", 0 }, leggings = { m .. "_leggings", 0 }, boots = { m .. "_boots", 0 } } end

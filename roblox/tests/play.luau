@@ -17,7 +17,7 @@ local World = require("../src/shared/World")
 
 local url, secret = process.args[1], process.args[2]
 local first, count, seconds = tonumber(process.args[3] or 700000001) :: number, tonumber(process.args[4] or 1) :: number, tonumber(process.args[5] or 0) :: number
-local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move. 7: signs, books, maps and frames. 8: what's around the edges of the screen
+local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move. 7: signs, books, maps and frames. 8: what's around the edges of the screen. 9: fighting
 local SERVER = `lune-test-{os.time()}-{math.random(1e6, 9e6)}`
 local bytesIn, requests, slowest = 0, 0, 0
 
@@ -141,6 +141,7 @@ local replicator = Replicator.new(function(id, kind, payload)
 			c.map = Inflate(payload.d, payload.at[3] * payload.at[4])
 		else c.icons = payload.c end
 	elseif kind == "body" or kind == "bosses" or kind == "side" or kind == "effects" or kind == "list" or kind == "feats" then c[kind] = payload
+	elseif kind == "cool" then c.cool = payload
 	elseif kind == "toast" then table.insert(c.toasts, payload)
 	elseif kind == "despawn" then c.gone[payload] = true
 	elseif kind == "time" then c.time = payload.time
@@ -218,7 +219,12 @@ task.spawn(function()
 end)
 task.spawn(function()
 	while running do
-		local t = os.clock()
+		local hurried = false
+		for _, c in clients do for _, i in c.inputs do hurried = hurried or Inputs.HURRIED[i[1]] == true end end
+		if not bridge:due(os.clock(), hurried) then
+			task.wait(0.005)
+			continue
+		end
 		local players = {}
 		for _, c in clients do
 			local inputs = {}
@@ -231,7 +237,7 @@ task.spawn(function()
 			said = bridge.problem
 			print(said or "Connected again")
 		end
-		task.wait(math.max(0.01, 1 / Bridge.PER_SECOND - (os.clock() - t)))
+		task.wait(0.005)
 	end
 end)
 
@@ -544,6 +550,131 @@ elseif count == 1 then
 	console("team remove fl_red")
 	wait("the board is gone", 5, function() return not me.side.rows and not me.body.team end)
 	print("SHOWN")
+	elseif part == 9 then
+	-- Fighting
+	local json = function(v: any): string return serde.encode("json", v) end
+	console("clear " .. mc)
+	console(`effect clear {mc}`)
+	local function someone(what: string, more: string): number
+		console(`kill @e[tag=fl{part}]`)
+		task.wait(0.3)
+		local known = {}
+		for id in me.entities do known[id] = true end
+		console(`summon {what} {ox + 0.5} -60 2.5 \{NoAI:1b,Silent:1b,PersistenceRequired:1b,Tags:["fl{part}"]{more}\}`)
+		local found: number? = nil
+		wait(`a {what} to fight`, 5, function()
+			for id, e in me.entities do if e.k == what and not known[id] and not me.gone[id] then found = id end end
+			return found
+		end)
+		return found :: number
+	end
+	go(0.5, -60, 0.5)
+	local cow = someone("cow", `,attributes:[\{id:"max_health",base:1000\}],Health:1000f`)
+	local times = {}
+	for i = 1, 20 do
+		me.acts[cow] = nil
+		local t = os.clock()
+		push(me, { "hit", cow })
+		while me.acts[cow] ~= 2 and os.clock() - t < 2 do task.wait(0.005) end
+		table.insert(times, (os.clock() - t) * 1000)
+		task.wait(0.6 + math.random() * 0.15)
+	end
+	if process.env.TIMES then print("TIMES", table.concat(times, " ")) end
+	table.sort(times)
+	print(string.format("DELAY from a click to seeing it hurt: usually %d ms, at best %d, at worst %d", times[10], times[1], times[20]))
+	-- How much a hit takes, by what the server says is left
+	console(`scoreboard objectives add fl{part} dummy`)
+	local function left(what: string, range: string)
+		told(what, function()
+			console(`execute store result score left fl{part} run data get entity @e[tag=fl{part},limit=1] Health`)
+			return `if score left fl{part} matches {range}`
+		end)
+	end
+	local function full()
+		console(`data merge entity @e[tag=fl{part},limit=1] \{Health:1000f\}`)
+		task.wait(0.7)
+	end
+	console(`item replace entity {mc} hotbar.0 with iron_sword`)
+	wait("a sword, and how fast it is", 4, function() return has(0, "iron_sword") and me.body and me.body.swift and math.abs(me.body.swift - 1.6) < 0.001 end)
+	assert(me.bag.items[0][4] == 0, "a sword isn't for using")
+	full()
+	push(me, { "hit", cow })
+	left("a full hit", "994")
+	full()
+	task.wait(0.5)
+	push(me, { "swing" })
+	push(me, { "hit", cow })
+	left("right after a swing hardly anything", "998..999")
+	full()
+	push(me, { "use", ox, -61, 1, 1, 0.5, 1, 0.5 }) -- a click that does nothing
+	push(me, { "hit", cow })
+	left("a useless click takes nothing off it", "994")
+	full()
+	me.jump = true
+	wait("jumps", 2, function() return me.state.velocity.y > 0.2 end)
+	me.jump = false
+	wait("and falls", 2, function() return not me.state.onGround and me.state.velocity.y < -0.25 end)
+	me.acts[cow] = nil
+	push(me, { "hit", cow })
+	left("harder on the way down", "991")
+	-- Bows
+	console(`item replace entity {mc} hotbar.0 with bow`)
+	console(`item replace entity {mc} hotbar.1 with arrow 10`)
+	wait("a bow", 4, function() return has(0, "bow") and me.bag.items[0][4] == 3 and has(1, "arrow", 10) end)
+	me.pitch = 20
+	full()
+	push(me, { "item" })
+	wait("draws it", 2, function() return me.pace.using end)
+	task.wait(1.1)
+	push(me, { "release" })
+	left("an arrow with all its force", "..994")
+	full()
+	push(me, { "item" })
+	task.wait(0.25)
+	push(me, { "release" })
+	left("and one with little", "995..999")
+	console(`item replace entity {mc} hotbar.0 with crossbow`)
+	wait("a crossbow", 4, function() return has(0, "crossbow") and me.bag.items[0][5].u == 25 end)
+	full()
+	push(me, { "item" })
+	task.wait(1.3)
+	push(me, { "release" })
+	wait("loaded", 2, function() return me.bag.items[0][5] and me.bag.items[0][5].z == 1 and me.bag.items[0][4] == 2 end)
+	push(me, { "item" })
+	left("and shot", "..995")
+	-- The other hand
+	console(`item replace entity {mc} hotbar.0 with iron_sword`)
+	console(`item replace entity {mc} weapon.offhand with shield`)
+	wait("a shield", 4, function() return has(40, "shield") and me.bag.items[40][4] == 3 end)
+	push(me, { "item2" })
+	wait("up", 2, function() return me.pace.using end)
+	task.wait(0.4)
+	local before = me.health
+	console(`damage {mc} 6 mob_attack at {ox + 0.5} -60 2.5`)
+	task.wait(0.8)
+	assert(me.health == before, "the shield takes it")
+	push(me, { "release" })
+	wait("down", 2, function() return not me.pace.using end)
+	console(`damage {mc} 6 mob_attack at {ox + 0.5} -60 2.5`)
+	wait("without it, it hurts", 2, function() return me.health < before end)
+	console(`item replace entity {mc} weapon.offhand with stone 5`)
+	wait("stone in the other hand", 4, function() return has(40, "stone", 5) end)
+	push(me, { "use2", ox - 2, -61, 1, 1, 0.5, 1, 0.5 })
+	wait("is placed from there", 3, function() return has(40, "stone", 4) end)
+	console(`item replace entity {mc} hotbar.0 with ender_pearl 5`)
+	wait("pearls", 4, function() return has(0, "ender_pearl", 5) end)
+	push(me, { "item" })
+	wait("one a second", 3, function() return me.cool and me.cool.i == "ender_pearl" and me.cool.ticks == 20 end)
+	task.wait(1)
+	console(`item replace entity {mc} hotbar.0 with iron_spear`)
+	wait("a spear", 4, function() return has(0, "iron_spear") end)
+	go(0.5, -60, -0.5, 0, 15)
+	full()
+	task.wait(1.5)
+	push(me, { "stab" })
+	left("pokes from further off", "..999")
+	console(`scoreboard objectives remove fl{part}`)
+	print("FOUGHT")
 	elseif part == 6 then
 	-- All the ways to move
 	console("clear " .. mc)
@@ -667,6 +798,7 @@ elseif count == 1 then
 		task.wait(0.15)
 		me.jump = false
 	end
+	me.refused = 0 -- they may have been in the air when they left last time
 	me.glides += 1
 	push(me, { "glide", me.glides })
 	wait("the server doesn't let just anyone glide", 4, function() return me.refused == 1 end)
@@ -903,6 +1035,10 @@ elseif count == 1 then
 
 	else
 	getOn("camel", saddle, nil, "camel")
+	while me.mount.sits == 1 do -- they sit down when they feel like it, and then take their time
+		getOff()
+		getOn("camel", saddle, nil, "camel")
+	end
 	me.forward, me.sprint = 1, true
 	task.wait(1.5)
 	me.jump = true
@@ -1203,12 +1339,17 @@ elseif count == 1 then
 		assert(not hear("old oak") and theirs() == had and (me.typed or #me.heard == 0), "a Java player's own words reached Roblox another way")
 	end
 	-- What's typed in Roblox's chat. The Roblox server sends it, so the game's check refuses it too
-	local heard = #me.heard + #me.said + #me.system
+	local function own(): number -- lines about them; others come and go meanwhile
+		local n = #me.heard + #me.said
+		for _, line in me.system do if string.find(line, me.name, 1, true) or string.find(line, "castle") or string.find(line, "Thanks") or string.find(line, "secret") then n += 1 end end
+		return n
+	end
+	local heard = own()
 	table.insert(me.inputs, { "chat", if me.typed then "shall we build a castle" else "secret message" })
 	table.insert(me.inputs, { "chat", "Thanks!" })
 	table.insert(me.inputs, { "chat", "/say secret message" })
 	task.wait(1.5)
-	assert(#me.heard + #me.said + #me.system == heard, "a Roblox player heard themselves twice")
+	assert(own() == heard, "a Roblox player heard themselves twice")
 	print(if me.typed then "BRIDGED" else "NOT BRIDGED")
 
 	else
@@ -1282,7 +1423,7 @@ elseif count == 1 then
 	push(me, { "hit", target })
 	wait("hit it, and it's gone", 4, function() return me.gone[target] end)
 	console(`item replace entity {mc} hotbar.1 with golden_apple 2`)
-	wait("got something to eat", 5, function() return has(1, "golden_apple", 2) and me.bag.items[1][4] == 1 end)
+	wait("got something to eat", 5, function() return has(1, "golden_apple", 2) and me.bag.items[1][4] % 2 == 1 end)
 	push(me, { "slot", 1 })
 	push(me, { "item" })
 	wait("ate one", 4, function() return has(1, "golden_apple", 1) end)
