@@ -50,8 +50,11 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 
 - What *others* do arrives a few tenths of a second late. Fine for building and exploring; not for
   fighting other players.
-- Boats, horses, elytra, slime, powder snow and bubble columns don't affect movement on the Roblox side yet, so
-  the server will correct the player. Whoever gets onto something is taken off it again.
+- Elytra, slime, powder snow, bubble columns and currents don't affect movement on the Roblox side yet, so
+  the server will correct the player, or a river won't carry their boat along.
+- Riding: whoever steers something moves it on their own device, by Minecraft's rules, and the server checks it.
+  Mobs that push against it don't, an animal's own effects (besides speed) aren't known to the game, and its health isn't
+  shown. Oars don't move and horses don't rear.
 - Grass, leaves and water have the plains' colours everywhere.
 - Books can be read, not written. Signs show no text. Scoreboards and boss bars aren't shown.
 - An item can get a new name once a minute, because Roblox allows players to write to others only that often
@@ -65,4 +68,4 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 
 1. Try it on real devices; measure frame rate and memory on a cheap phone.
 2. Choose how it looks and sounds, then models for mobs, players and tools.
-3. Riding. 4. Fighting: see how it feels with the delay. 5. Velocity.
+3. Elytra. 4. Fighting: see how it feels with the delay. 5. Velocity.

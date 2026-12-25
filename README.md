@@ -4,11 +4,12 @@ Lets people on Roblox join a Minecraft Java server and play on it with everyone 
 what Geyser and Floodgate do for Bedrock: Roblox players are real players on the server, with their own
 name, inventory and permissions, and Java players see them walk, build and break.
 
-**Status: early.** Roblox players can join, walk, jump, swim, break and place blocks, hit mobs and
-players, eat and use items, carry things around, open chests and furnaces, craft, trade, enchant, use every
-other workstation, read books, wear armour, press the buttons in plugins' menus, use commands, take damage and
-respawn. In creative mode they can fly and have the list of every item. Not there yet: riding (boats, horses),
-elytra, writing books and signs, what signs say, scoreboards and boss bars.
+**Status: early.** Roblox players can join, walk, jump, swim, break and place blocks, hit mobs and players,
+eat and use items, carry things around, open chests and furnaces, craft, trade, enchant, use every other
+workstation, read books, wear armour, ride whatever Minecraft lets you ride (boats, horses, camels, minecarts
+and more), press the buttons in plugins' menus, use commands, take damage and respawn. In creative mode they
+can fly and have the list of every item. Not there yet: elytra, writing books and signs, what signs say,
+scoreboards and boss bars.
 
 **How it looks and sounds is a placeholder.** Mobs and players are plain boxes, whatever they wear, unless
 you add shapes for private testing, and the few sounds are the ones that come with Roblox.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # scripts/e2e.sh <server folder>: the first milestone, for real. Starts the Paper server in that folder
 # (a flat, peaceful TEST world with paper.jar, an accepted eula.txt and online-mode=false; never a real
-# server, players get killed), has two Roblox players play while a Java player watches, and checks both.
+# server, players get killed), has four Roblox players play while a Java player watches, and checks both.
 # Needs Java 25 and lune (https://github.com/lune-org/lune) on the PATH.
 set -u
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,7 +29,7 @@ web=$(setting port)
 java -cp "$watcher" dev.farlands.plugin.JavaWatcher "$port" 130 > "$out/watcher.log" 2>&1 &
 watch=$!
 sleep 3
-# Two Roblox servers with a player each, at the same time
+# Four Roblox servers with a player each, at the same time
 play() {
     FARLANDS_PART=$1 timeout 100 lune run roblox/tests/play "http://127.0.0.1:${web:-8790}" "$(setting secret)" $((700000000 + $1)) 2>&1 | while IFS= read -r line; do
         case $line in "CONSOLE "*) echo "${line#CONSOLE }" >&3 ;; *) echo "$line" ;; esac
@@ -37,14 +37,20 @@ play() {
 }
 play 1 &
 first=$!
+play 3 &
+third=$!
+play 4 &
+fourth=$!
 play 2
-wait $first
-cat "$out/play1.log" "$out/play2.log" | tee "$out/play.log"
+wait $first $third $fourth
+cat "$out/play1.log" "$out/play2.log" "$out/play3.log" "$out/play4.log" | tee "$out/play.log"
 
 failed=0
 check() { if grep -qE "$2" "$out/$3"; then echo "ok $1"; else echo "FAILED: $1"; failed=1; fi; }
 check "the first half played through" '^DONE 1' play.log
 check "and the second" '^DONE 2' play.log
+check "and the riding" '^RIDDEN 3' play.log
+check "both halves" '^RIDDEN 4' play.log
 final=$(sed -n 's/^FINAL //p' "$out/play.log")
 check "the Java player saw them join" 'sees \+RobloxTester1' watcher.log
 spot() { sed -n "s/^$1 //p" "$out/play.log" | sed 's/[()]/\\&/g'; }
@@ -58,5 +64,6 @@ if grep -q '^BRIDGED' "$out/play.log"; then
     check "once, also if it's a phrase" 'chat .*RobloxTester2.*Thanks!' watcher.log
 fi
 if grep -q 'secret message' "$out/watcher.log"; then echo "FAILED: something from Roblox that shouldn't reach Minecraft did"; failed=1; fi
-if grep -E 'RobloxTester.*(moved (wrongly|too quickly))' "$out/server.log"; then echo "FAILED: the server didn't like how they moved"; failed=1; fi
+# The boat that jumps 25 blocks is the test cheating
+if grep -E 'RobloxTester.*(moved (wrongly|too quickly))' "$out/server.log" | grep -v 'Oak Boat .*RobloxTester3.* moved too quickly! .*,25\.0'; then echo "FAILED: the server didn't like how they moved"; failed=1; fi
 exit $failed

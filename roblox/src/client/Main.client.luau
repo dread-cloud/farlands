@@ -15,6 +15,7 @@ local Bag = require(Shared.Bag)
 local Physics = require(Shared.Physics)
 local Quality = require(Shared.Quality)
 local Recipes = require(Shared.Recipes)
+local Ride = require(Shared.Ride)
 local World = require(Shared.World)
 local Controls = require(script.Parent.Controls)
 local Entities = require(script.Parent.Entities)
@@ -51,6 +52,11 @@ local function send(...: any)
 end
 local state: Physics.State? = nil
 local before: Physics.Vec = { x = 0, y = 0, z = 0 }
+local mount: Ride.Mount? = nil -- what they sit on
+local driven: Ride.State? = nil -- and if they steer it, how it moves
+local was: Ride.State? = nil -- a tick ago
+local shownYaw: number? = nil -- which way it faced in the last picture
+local charging = false
 local bag = Bag.new()
 local recipes = Recipes.new()
 local words: { [number]: string } = {} -- names and texts from Minecraft, once Roblox has checked them
@@ -170,6 +176,10 @@ controls = Controls.new({
 	end,
 	bag = function()
 		if not playing() or window.visible then return end
+		if mount and mount.bag then
+			send("inside") -- the server opens it
+			return
+		end
 		talk:hide()
 		controls:drop()
 		controls.busy = true
@@ -220,7 +230,42 @@ local function changes(list: { { number } })
 		world:set(b[1], b[2], b[3], b[4])
 	end
 end
+local function getOff()
+	mount, driven, was, shownYaw = nil, nil, nil, nil
+	entities.mount, entities.drive = -1, nil
+	controls.sneaking = false
+end
 local on: { [string]: (any) -> () } = {
+	ride = function(r)
+		if not r.e then
+			if state then state = Physics.start(state.position) end
+			getOff()
+			return
+		end
+		local old = mount
+		if not old or old.e ~= r.e then
+			getOff()
+			local device = controls:device()
+			hud:above((if device == "touch" then "Sneak" elseif device == "gamepad" then "B" else "Shift") .. " to get off")
+		end
+		mount = r
+		entities.mount = r.e
+		if not r.by then driven, was = nil, nil
+		elseif driven and old then Ride.update(driven, old, r)
+		else
+			driven = Ride.start(r)
+			was = driven
+		end
+	end,
+	vehicle = function(v) -- the server doesn't agree with where they steered it
+		local s = driven
+		if s then
+			s = table.clone(s)
+			s.position, s.velocity, s.yaw = { x = v.at[1], y = v.at[2], z = v.at[3] }, { x = 0, y = 0, z = 0 }, v.at[4]
+			driven, was = s, s
+		end
+		send("teleported", v.id)
+	end,
 	states = function(s) world:addLooks(s) end,
 	chunk = function(c)
 		world:addChunk(c.x, c.z, c.s, c.low, c.floor)
@@ -247,6 +292,7 @@ local on: { [string]: (any) -> () } = {
 		renderer:clear()
 		entities:clear()
 		entities.me = w.e
+		getOff()
 		pace.jump_boost, pace.levitation, pace.slow_falling = nil, nil, nil
 		talk:hide()
 		window.book = nil
@@ -271,7 +317,7 @@ local on: { [string]: (any) -> () } = {
 	end,
 	push = function(p)
 		local v = if state then state.velocity else nil
-		if state and v then state.velocity = if p.more then { x = v.x + p.v[1], y = v.y + p.v[2], z = v.z + p.v[3] } else { x = p.v[1], y = p.v[2], z = p.v[3] } end
+		if state and v and not mount then state.velocity = if p.more then { x = v.x + p.v[1], y = v.y + p.v[2], z = v.z + p.v[3] } else { x = p.v[1], y = p.v[2], z = p.v[3] } end
 	end,
 	pace = function(p)
 		pace = { speed = p.speed, fly = pace.fly, jump_boost = p.jump_boost, levitation = p.levitation, slow_falling = p.slow_falling }
@@ -429,6 +475,29 @@ local function digging(s: Physics.State, now: number)
 	end
 end
 
+-- One tick on something else's back
+local function rideStep(m: Ride.Mount, moves: Controls.Moves, yaw: number, pitch: number): Physics.State?
+	local s, at, facing = driven, nil :: Physics.Vec?, 0
+	if s then
+		was = s
+		local after = Ride.step(s, m, { forward = moves.forward, left = moves.left, yaw = yaw, pitch = pitch, jump = moves.jump, sprint = moves.sprint }, world)
+		driven = after
+		at, facing = after.position, after.yaw
+		if after.leap then send("leap", after.leap) end
+	else
+		local spot, turned = entities:spot(m.e)
+		if not spot then return nil end
+		at, facing = { x = spot[1], y = spot[2], z = spot[3] }, turned
+	end
+	local after = Physics.start(Ride.seat(m, at :: Physics.Vec, facing))
+	local p = if driven then driven.position else after.position
+	local function key(on: boolean, bit: number): number return if on then bit else 0 end
+	local moving = 0.3
+	send("ride", p.x, p.y, p.z, facing, yaw, pitch, key(driven ~= nil and driven.ground, 1) + key(moves.sneak, 2) + key(moves.sprint and m.by == "camel", 4) + key(moves.jump, 8)
+		+ key(moves.forward > moving, 16) + key(moves.forward < -moving, 32) + key(moves.left > moving, 64) + key(moves.left < -moving, 128) + key(driven ~= nil, 256))
+	return after
+end
+
 local function step(now: number)
 	for _, b in world:expire(now) do -- the server never agreed
 		renderer:block(b[1], b[2], b[3])
@@ -441,13 +510,15 @@ local function step(now: number)
 		local yaw, pitch = math.deg(math.atan2(-look.X, look.Z)), -math.deg(math.asin(math.clamp(look.Y, -1, 1)))
 		local sprint = moves.sprint and (food > 6 or creative)
 		before = s.position
-		if moves.twice and mayFly then
+		if moves.twice and mayFly and not mount then
 			flying = not flying
 			send("fly", if flying then 1 else 0)
 		end
-		local after = Physics.step(s, { forward = moves.forward, left = moves.left, yaw = yaw, jump = moves.jump, sneak = moves.sneak, sprint = sprint, flying = flying }, world, pace)
+		local riding = mount
+		world.bumps = entities:bumps(s.position.y)
+		local after = if riding then rideStep(riding, moves, yaw, pitch) or s else Physics.step(s, { forward = moves.forward, left = moves.left, yaw = yaw, jump = moves.jump, sneak = moves.sneak, sprint = sprint, flying = flying }, world, pace)
 		state = after
-		if flying and after.onGround then
+		if flying and after.onGround and not riding then
 			flying = false
 			send("fly", 0)
 		end
@@ -459,8 +530,11 @@ local function step(now: number)
 			end
 		end
 		local p = after.position
-		send("move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if moves.sneak then 2 else 0) + (if sprint then 4 else 0) + (if after.blocked then 8 else 0))
+		if not riding then send("move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if moves.sneak then 2 else 0) + (if sprint then 4 else 0) + (if after.blocked then 8 else 0)) end
 		digging(after, now)
+		local power = if driven and driven.held then driven.power else 0
+		if power > 0 then hud:digging(power) elseif charging then hud:digging(nil) end
+		charging = power > 0
 		if controls.using and not usingItem and now >= nextPlace and held and held[3] and held[3] ~= 0 then -- holding it down builds on
 			local hit = target(after, controls.point)
 			if hit then place(after, hit, now) end
@@ -498,12 +572,37 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 		waiting -= TICK
 		step(now)
 	end
-	local s = state
+	local s, m = state, mount
+	local a, part = was, waiting / TICK
+	if m and driven and a then
+		local p, q = a.position, driven.position
+		entities.drive = { p.x + (q.x - p.x) * part, p.y + (q.y - p.y) * part, p.z + (q.z - p.z) * part, a.yaw + (driven.yaw - a.yaw) * part, 0 }
+	else
+		entities.drive = nil
+	end
+	entities:step(dt)
 	if s then
-		local a, b, part = before, s.position, waiting / TICK
-		local x, y, z = a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part, a.z + (b.z - a.z) * part
-		local at = renderer:at(x, y + Physics.EYE, z)
+		local b = s.position
+		local x, y, z = before.x + (b.x - before.x) * part, before.y + (b.y - before.y) * part, before.z + (b.z - before.z) * part
 		local camera = workspace.CurrentCamera :: Camera
+		local spot, facing = nil :: { number }?, 0
+		if m then spot, facing = entities:spot(m.e) end
+		if m and entities.drive then facing = entities.drive[4] end
+		if m and (spot or entities.drive) then
+			local on = entities.drive or spot :: { number }
+			local feet = Ride.seat(m, { x = on[1], y = on[2], z = on[3] }, facing)
+			x, y, z = feet.x, feet.y, feet.z
+			if string.find(m.k, "boat$") or string.find(m.k, "raft$") then
+				-- They turn along with it, and can't look all the way behind them
+				local look = camera.CFrame.LookVector
+				local turned = if driven then facing - (shownYaw or facing) else 0
+				local off = (math.deg(math.atan2(-look.X, look.Z)) + turned - facing + 180) % 360 - 180
+				turned += math.clamp(off, -105, 105) - off
+				if turned ~= 0 then camera.CFrame = CFrame.Angles(0, -math.rad(turned), 0) * camera.CFrame.Rotation end
+			end
+			shownYaw = facing
+		end
+		local at = renderer:at(x, y + Physics.EYE, z)
 		camera.CFrame = CFrame.new(at) * camera.CFrame.Rotation -- Roblox turned it, we place it
 		camera.Focus = CFrame.new(at)
 		local body = player.Character and player.Character.PrimaryPart
@@ -511,7 +610,6 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 		renderer:follow(x, y, z)
 	end
 	renderer:step(if loading then 0.012 else 0.004)
-	entities:step(dt)
 	talk:step()
 	sounds:step()
 	if icons then icons:step(if loading then 0.01 else 0.003) end

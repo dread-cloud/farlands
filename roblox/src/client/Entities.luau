@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Aim = require(Shared.Aim)
 local Mobs = require(Shared.Mobs)
+local Ride = require(Shared.Ride)
 local Icons = require(Shared.Icons)
 local World = require(Shared.World)
 local Figures = require(script.Parent.Figures)
@@ -17,7 +18,7 @@ local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("The
 local STUDS = Renderer.STUDS
 
 -- See docs/protocol.md, `look`
-type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number? }
+type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }? }
 type Figure = {
 	kind: string, model: Model, at: { number }, to: { number }, width: number, height: number, -- as Minecraft gives them
 	wide: number, tall: number, -- with its size taken into account
@@ -47,7 +48,7 @@ for _, kind in { "item", "item_display", "snowball", "egg", "ender_pearl", "eye_
 
 -- `words`: names, by number, once they've been checked. `stepped`: someone else's footstep.
 function Entities.new(renderer: Renderer.Renderer, words: { [number]: string }, looks: { [number]: World.Look }, stepped: ({ number }) -> ())
-	return setmetatable({ renderer = renderer, words = words, looks = looks, stepped = stepped, icons = nil :: IconSheet.IconSheet?, bodies = nil :: Figures.Figures?, moving = {} :: { BasePart }, places = {} :: { CFrame }, turn = 0, figures = {} :: { [number]: Figure }, me = -1 }, Entities)
+	return setmetatable({ renderer = renderer, words = words, looks = looks, stepped = stepped, icons = nil :: IconSheet.IconSheet?, bodies = nil :: Figures.Figures?, moving = {} :: { BasePart }, places = {} :: { CFrame }, turn = 0, figures = {} :: { [number]: Figure }, me = -1, mount = -1, drive = nil :: { number }? }, Entities)
 end
 export type Entities = typeof(Entities.new(nil :: any, nil :: any, nil :: any, nil :: any))
 
@@ -254,6 +255,24 @@ function Entities.part(self: Entities, id: number): BasePart?
 	return f and f.model.PrimaryPart
 end
 
+-- What the player can't walk through
+function Entities.bumps(self: Entities, feet: number): { World.Box }
+	local list = {}
+	for id, f in self.figures do
+		if id == self.mount or f.dead then continue end
+		local b = World.bump(f.kind, f.to, f.wide, f.tall, feet)
+		if b then table.insert(list, b) end
+	end
+	return list
+end
+
+-- Where one is drawn right now, and which way its body faces
+function Entities.spot(self: Entities, id: number): ({ number }?, number)
+	local f = self.figures[id]
+	if not f then return nil, 0 end
+	return f.at, if f.body and f.body.rig.heads then f.facing else f.at[4]
+end
+
 function Entities.despawn(self: Entities, id: number)
 	local f = self.figures[id]
 	if f then
@@ -267,7 +286,7 @@ end
 function Entities.aim(self: Entities, origin: { number }, direction: { number }, reach: number): (number?, number)
 	local best: number?, nearest = nil, reach
 	for id, f in self.figures do
-		if not f.solid then continue end
+		if not f.solid or id == self.mount then continue end
 		local x, y, z, half = f.at[1], f.at[2], f.at[3], f.wide / 2 + 0.05
 		local hit = Aim.box(origin, direction, { x - half, y, z - half, x + half, y + f.tall, z + half }, nearest)
 		if hit then best, nearest = id, hit end
@@ -315,7 +334,7 @@ function Entities.step(self: Entities, dt: number)
 	if bodies then bodies:step() end
 	self.turn += 1
 	local eye = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or Vector3.zero
-	for id, f in self.figures do
+	local function one(id: number, f: Figure)
 		local at, to = f.at, f.to
 		if f.red and now > f.red then
 			f.red = nil
@@ -324,12 +343,31 @@ function Entities.step(self: Entities, dt: number)
 		end
 		local dx, dz = to[1] - at[1], to[3] - at[3]
 		local far = math.abs(dx) + math.abs(to[2] - at[2]) + math.abs(dz) > 16
-		for i = 1, 3 do
-			at[i] = if far then to[i] else at[i] + (to[i] - at[i]) * part
+		local on, seat = f.look.o, nil :: { number }?
+		if on then
+			local under, yaw = self:spot(on[1])
+			local vehicle = self.figures[on[1]]
+			if under then
+				local s = Ride.seat({ seat = { on[2], on[3], on[4] } } :: any, { x = under[1], y = under[2], z = under[3] }, yaw)
+				seat = { s.x, s.y, s.z }
+				if not string.find(vehicle.kind, "minecart", 1, true) then f.facing = yaw end
+			end
 		end
-		at[4] += between(at[4], to[4]) * part
-		at[5] += (to[5] - at[5]) * part
-		if f.kind == "player" and not far and math.abs(to[2] - at[2]) < 0.05 then
+		local drive = if id == self.mount then self.drive else nil
+		if drive then -- the player steers it, so it's exactly where they are
+			dx, dz = drive[1] - at[1], drive[3] - at[3]
+			far = math.abs(dx) + math.abs(dz) > 16
+			at[1], at[2], at[3], at[4], at[5] = drive[1], drive[2], drive[3], drive[4], drive[5]
+			f.facing = drive[4]
+			f.to = table.clone(at)
+		else
+			for i = 1, 3 do
+				at[i] = if seat then seat[i] elseif far then to[i] else at[i] + (to[i] - at[i]) * part
+			end
+			at[4] += between(at[4], to[4]) * part
+			at[5] += (to[5] - at[5]) * part
+		end
+		if f.kind == "player" and not seat and not far and math.abs(to[2] - at[2]) < 0.05 then
 			f.walked += math.sqrt(dx * dx + dz * dz) * part
 			if f.walked > 1.8 then
 				f.walked = 0
@@ -339,7 +377,7 @@ function Entities.step(self: Entities, dt: number)
 		local body = f.body
 		if body then
 			if far then dx, dz = 0, 0 end
-			stride(f, body, dx * part, dz * part, dt)
+			stride(f, body, if drive then dx else dx * part, if drive then dz else dz * part, dt)
 		end
 		local yaw = if not body then 180 - at[4] elseif body.backwards then at[4] - 180 else 180 - f.facing
 		local cf = CFrame.new(self.renderer:at(at[1], at[2], at[3])) * CFrame.Angles(0, math.rad(yaw), 0)
@@ -367,6 +405,9 @@ function Entities.step(self: Entities, dt: number)
 		local own = friend and friend.Character and friend.Character.PrimaryPart
 		if own then own.CFrame = cf + Vector3.new(0, f.tall * STUDS * 0.8, 0) end
 	end
+	-- Riders after what they're on
+	for id, f in self.figures do if not f.look.o then one(id, f) end end
+	for id, f in self.figures do if f.look.o then one(id, f) end end
 	if #moving > 0 then workspace:BulkMoveTo(moving, places, Enum.BulkMoveMode.FireCFrameChanged) end
 end
 

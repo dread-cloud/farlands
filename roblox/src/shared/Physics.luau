@@ -19,6 +19,7 @@ Physics.USUAL = { speed = 0.1, fly = 0.05 } :: Pace
 local STEP = 0.6
 local CLIMB: { [string]: boolean } = { ladder = true, vine = true, scaffolding = true, weeping_vines = true, weeping_vines_plant = true, twisting_vines = true, twisting_vines_plant = true, cave_vines = true, cave_vines_plant = true }
 local STICKY: { [string]: boolean } = { soul_sand = true, honey_block = true }
+Physics.STICKY = STICKY
 local HALF = Physics.WIDTH / 2
 
 local function clip(a: { number }, b: { number }, axis: number, d: number): number
@@ -30,8 +31,8 @@ local function clip(a: { number }, b: { number }, axis: number, d: number): numb
 	return d
 end
 
-local function slide(p: Vec, dx: number, dy: number, dz: number, boxes: { { number } }): (Vec, { number })
-	local body = { p.x - HALF, p.y, p.z - HALF, p.x + HALF, p.y + Physics.HEIGHT, p.z + HALF }
+local function slide(p: Vec, dx: number, dy: number, dz: number, boxes: { { number } }, half: number, tall: number): (Vec, { number })
+	local body = { p.x - half, p.y, p.z - half, p.x + half, p.y + tall, p.z + half }
 	local want = { dx, dy, dz }
 	local moved = { 0, 0, 0 }
 	-- Minecraft's order: up/down first, then the longer of the two sideways directions.
@@ -49,6 +50,20 @@ local function slide(p: Vec, dx: number, dy: number, dz: number, boxes: { { numb
 		end
 	end
 	return { x = p.x + moved[1], y = p.y + moved[2], z = p.z + moved[3] }, moved
+end
+
+-- Moves a body of any size as far as it can go, up steps no higher than `step`. Returns where it ends up, how far that
+-- is, and whether it came down on something.
+function Physics.advance(p: Vec, v: Vec, boxes: { { number } }, half: number, tall: number, step: number, ground: boolean): (Vec, { number }, boolean)
+	local at, moved = slide(p, v.x, v.y, v.z, boxes, half, tall)
+	local landed = v.y < 0 and moved[2] ~= v.y
+	if step > 0 and (ground or landed) and (moved[1] ~= v.x or moved[3] ~= v.z) then
+		local raised, rise = slide(p, 0, step, 0, boxes, half, tall)
+		local over, across = slide(raised, v.x, 0, v.z, boxes, half, tall)
+		local down, fall = slide(over, 0, -rise[2] + (if ground then 0 else v.y), 0, boxes, half, tall)
+		if across[1] ^ 2 + across[3] ^ 2 > moved[1] ^ 2 + moved[3] ^ 2 then return down, { across[1], rise[2] + fall[2], across[3] }, true end
+	end
+	return at, moved, landed
 end
 
 function Physics.start(position: Vec): State
@@ -128,7 +143,7 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 	-- Sneaking never walks off an edge.
 	if sneak and ground and v.y <= 0 then
 		local function overEdge(dx: number, dz: number): boolean
-			local _, m = slide({ x = p.x + dx, y = p.y, z = p.z + dz }, 0, -STEP, 0, boxes)
+			local _, m = slide({ x = p.x + dx, y = p.y, z = p.z + dz }, 0, -STEP, 0, boxes, HALF, Physics.HEIGHT)
 			return m[2] == -STEP
 		end
 		local function shrink(n: number): number
@@ -142,19 +157,7 @@ function Physics.step(state: State, input: Input, world: World.World, given: Pac
 		end
 	end
 
-	local at, moved = slide(p, v.x, v.y, v.z, boxes)
-	local hitGround = v.y < 0 and moved[2] ~= v.y
-	if (ground or hitGround) and (moved[1] ~= v.x or moved[3] ~= v.z) then
-		-- Walk up steps and slabs.
-		local raised, rise = slide(p, 0, STEP, 0, boxes)
-		local over, across = slide(raised, v.x, 0, v.z, boxes)
-		local landed, fall = slide(over, 0, -rise[2] + (if ground then 0 else v.y), 0, boxes)
-		if across[1] ^ 2 + across[3] ^ 2 > moved[1] ^ 2 + moved[3] ^ 2 then
-			at = landed
-			moved = { across[1], rise[2] + fall[2], across[3] }
-			hitGround = true
-		end
-	end
+	local at, moved, hitGround = Physics.advance(p, v, boxes, HALF, Physics.HEIGHT, STEP, ground)
 	local blocked = moved[1] ~= v.x or moved[3] ~= v.z
 	if moved[1] ~= v.x then v.x = 0 end
 	if moved[3] ~= v.z then v.z = 0 end

@@ -4,7 +4,7 @@
 local Inputs = {}
 Inputs.MAX = 40 -- in one message
 
-local COUNT: { [string]: number } = { move = 6, use = 7, dig = 4, undig = 0, slot = 1, teleported = 1, respawn = 0, hit = 1, interact = 1, item = 0, release = 0, drop = 1, swap = 0,
+local COUNT: { [string]: number } = { move = 6, ride = 7, leap = 1, inside = 0, use = 7, dig = 4, undig = 0, slot = 1, teleported = 1, respawn = 0, hit = 1, interact = 1, item = 0, release = 0, drop = 1, swap = 0,
 	press = 3, quick = 2, carry = 4, throw = 3, make = 3, close = 1, pick = 3, power = 3, page = 2, create = 3, fly = 1, copy = 3, phrase = 1, name = 2 }
 local WINDOWS: { [string]: boolean } = { press = true, quick = true, carry = true, throw = true, make = true, close = true, pick = true, power = true, page = true, create = true, fly = true, phrase = true }
 local LAST: { [string]: number } = { carry = 2, pick = 2, power = 6, page = 200, create = 99, press = 1, throw = 1, make = 1, fly = 1, phrase = 24 } -- the most its last number can be
@@ -37,6 +37,8 @@ function Inputs.check(input: any): { any }?
 		copy[i] = n
 	end
 	if kind == "move" and not whole(copy[7], 0, 15) then return nil end
+	if kind == "ride" and not whole(copy[8], 0, 511) then return nil end
+	if kind == "leap" and not whole(copy[2], 0, 100) then return nil end
 	if kind == "dig" or kind == "use" or kind == "copy" then
 		if not (whole(copy[2], -3e7, 3e7) and whole(copy[3], -3e7, 3e7) and whole(copy[4], -3e7, 3e7)) then return nil end
 		if kind ~= "copy" and not whole(copy[5], 0, 5) then return nil end
@@ -61,7 +63,7 @@ function Inputs.take(queue: { { any } }): { { any } }
 	local extra = #queue - Inputs.MOST
 	local out = {}
 	for _, input in queue do
-		if extra > 0 and input[1] == "move" then
+		if extra > 0 and (input[1] == "move" or input[1] == "ride") then
 			extra -= 1
 		elseif #out < Inputs.MOST then
 			table.insert(out, input)

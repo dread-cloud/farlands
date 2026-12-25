@@ -47,7 +47,7 @@ local SPOTS: { [string]: { Spot } } = {
 local TITLES: { [string]: string } = {
 	bag = "Bag", crafting = "Workbench", furnace = "Furnace", blast_furnace = "Blast furnace", smoker = "Smoker", hopper = "Hopper", shulker_box = "Travel box",
 	generic_3x3 = "Launcher", crafter_3x3 = "Auto maker", anvil = "Repair", grindstone = "Grindstone", cartography_table = "Map table", smithing = "Upgrades", brewing_stand = "Brewing",
-	merchant = "Trade", stonecutter = "Cut stone", loom = "Banners", enchantment = "Enchant", beacon = "Beacon", lectern = "Book", book = "Book",
+	merchant = "Trade", stonecutter = "Cut stone", loom = "Banners", enchantment = "Enchant", beacon = "Beacon", lectern = "Book", book = "Book", mount = "Ride",
 }
 local WEAR = { { 39, "Head" }, { 38, "Body" }, { 37, "Legs" }, { 36, "Feet" }, { 40, "Other hand" } }
 
@@ -251,6 +251,12 @@ local function build(self: Window)
 			end)
 			go.Visible, go.TextSize, go.Position, go.Size = true, c * 0.32, UDim2.fromOffset(x + c * 6, y + c * 3.9), UDim2.fromOffset(c * 2, c * 0.8)
 		end
+	elseif w.kind == "mount" then -- what it wears, and its bags
+		for n, name in { "Saddle", "Armour" } do
+			gridOf(self, THEIRS + n - 1, 1, 1, x + (n - 1) * 2 * c, y, c)
+			label(self.panel, x + (n - 1) * 2 * c, y + c * 1.05, c * 2, text * 0.85, name)
+		end
+		if w.size > 2 then gridOf(self, THEIRS + 2, w.size - 2, math.max(1, (w.size - 2) // 3), x, y + c * 1.8, c) end
 	else
 		local count = w.size
 		local wideGrid = if count % 9 == 0 and w.kind ~= "generic_3x3" and w.kind ~= "crafter_3x3" then 9 elseif count == 9 then 3 else 5

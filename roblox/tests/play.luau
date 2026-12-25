@@ -11,11 +11,12 @@ local Inputs = require("../src/shared/Inputs")
 local Physics = require("../src/shared/Physics")
 local Recipes = require("../src/shared/Recipes")
 local Replicator = require("../src/shared/Replicator")
+local Ride = require("../src/shared/Ride")
 local World = require("../src/shared/World")
 
 local url, secret = process.args[1], process.args[2]
 local first, count, seconds = tonumber(process.args[3] or 700000001) :: number, tonumber(process.args[4] or 1) :: number, tonumber(process.args[5] or 0) :: number
-local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat
+local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding
 local SERVER = `lune-test-{os.time()}-{math.random(1e6, 9e6)}`
 local bytesIn, requests, slowest = 0, 0, 0
 
@@ -70,6 +71,23 @@ local replicator = Replicator.new(function(id, kind, payload)
 		c.state = Physics.start({ x = payload.at[1], y = payload.at[2], z = payload.at[3] })
 		if c.teleports == 1 then c.yaw = 0 end
 		table.insert(c.inputs, { "teleported", payload.id })
+	elseif kind == "ride" then -- as Main.client.luau does it
+		local old = c.mount
+		if not payload.e then
+			c.mount, c.driven = nil, nil
+			c.sneak = false
+		else
+			c.mount = payload
+			if not payload.by then c.driven = nil
+			elseif c.driven and old and old.e == payload.e then Ride.update(c.driven, old, payload)
+			else c.driven = Ride.start(payload) end
+		end
+	elseif kind == "vehicle" then
+		c.fixed += 1
+		if c.driven then c.driven = Ride.start(setmetatable({ at = payload.at }, { __index = c.mount }) :: any) end
+		table.insert(c.inputs, { "teleported", payload.id })
+	elseif kind == "move" then
+		if c.entities[payload[1]] then c.entities[payload[1]].at = payload[2] end
 	elseif kind == "dig" then
 		c.digTicks = payload.ticks
 		c.digTold = os.clock()
@@ -114,7 +132,7 @@ for i = 1, count do
 	clients[id] = {
 		id = id, name = if count == 1 then `RobloxTester{part}` else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
 		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, bag = Bag.new(), recipes = Recipes.new(), windows = 0,
-		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false,
+		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0,
 	}
 end
 
@@ -134,6 +152,32 @@ task.spawn(function()
 	while running do
 		for _, c in clients do
 			if c.state then
+				c.world.bumps = {}
+				for id, e in c.entities do
+					if c.gone[id] or (c.mount and c.mount.e == id) then continue end
+					table.insert(c.world.bumps, World.bump(e.k, e.at, e.wide, e.tall, c.state.position.y))
+				end
+			end
+			if c.state and c.mount then
+				local m, d = c.mount, c.driven
+				if d then
+					d = Ride.step(d, m, { forward = c.forward, left = c.left_, yaw = c.yaw, pitch = c.pitch, jump = c.jump, sprint = c.sprint }, c.world)
+					c.driven = d
+					if d.leap then
+						c.leaps += 1
+						push(c, { "leap", d.leap })
+					end
+				end
+				local e = c.entities[m.e]
+				local at = if d then d.position else { x = e.at[1], y = e.at[2], z = e.at[3] }
+				local facing = if d then d.yaw else e.at[4]
+				local feet = Ride.seat(m, at, facing)
+				c.state = Physics.start(feet)
+				local p = if d then at else feet
+				push(c, { "ride", p.x, p.y, p.z, facing, c.yaw, c.pitch, (if d and d.ground then 1 else 0) + (if c.sneak then 2 else 0) + (if c.sprint and m.by == "camel" then 4 else 0) + (if c.jump then 8 else 0)
+					+ (if c.forward > 0 then 16 else 0) + (if c.forward < 0 then 32 else 0) + (if c.left_ > 0 then 64 else 0) + (if c.left_ < 0 then 128 else 0) + (if d then 256 else 0) })
+				replicator:moved(c.id, p.x, p.y, p.z)
+			elseif c.state then
 				local s = Physics.step(c.state, { forward = c.forward, left = 0, yaw = c.yaw, jump = c.jump, sneak = false, sprint = c.sprint, flying = c.flying }, c.world, c.pace)
 				c.state = s
 				local p = s.position
@@ -204,7 +248,7 @@ if process.args[6] then -- "save <file>": the world around the player, to look a
 end
 wait("everyone is in the world", 25, function()
 	for _, c in clients do
-		if not c.state or c.chunks < 9 or not (c.state.onGround or c.state.fluid) then return false end
+		if not c.state or c.chunks < 9 or not (c.mount or c.state.onGround or c.state.fluid) then return false end
 	end
 	return true
 end)
@@ -221,6 +265,12 @@ elseif count == 1 then
 	local function has(slot: number, name: string, count: number?): boolean
 		local item = me.bag.items[slot]
 		return item ~= nil and item[1] == name and (count == nil or item[2] == count)
+	end
+	if me.mount then -- they join on what they left on
+		me.sneak = true
+		wait("gets off what they were on last time", 4, function() return not me.mount end)
+		me.sneak = false
+		task.wait(0.5)
 	end
 	local moved = me.teleports
 	console("clear " .. mc)
@@ -264,7 +314,238 @@ elseif count == 1 then
 		play(me.bag:close())
 		task.wait(0.4)
 	end
-	if part == 2 then
+	if part >= 3 then
+	-- Riding. Whatever they steer, the server has to agree with every step of it
+	console(`fill {ox - 8} -60 -5 {ox + 8} -45 60 air`)
+	console(`fill {ox - 8} -63 -5 {ox + 8} -61 60 stone`)
+	console("clear " .. mc)
+	local tag = "ride" .. part
+	console(`kill @e[tag={tag}]`)
+	console(`kill @e[type=!player,x={ox - 9},y=-64,z=-6,dx=18,dy=60,dz=80]`)
+	local met = {}
+	-- Puts it there, gets on, and waits until the game knows
+	local function getOn(kind: string, data: string, at: string?, steers: string?)
+		for id in me.entities do met[id] = true end
+		me.pitch, me.yaw = 0, 0
+		console(`summon {kind} {at or `{ox + 0.5} -60 2.5`} \{NoAI:0b,Rotation:[0f,0f],Tags:["{tag}"]{data}\}`)
+		local id: number? = nil
+		wait("sees a " .. kind, 5, function()
+			for n, e in me.entities do if e.k == kind and not met[n] and not me.gone[n] and math.abs(e.at[1] - ox) < 15 then id = n end end -- not the neighbours'
+			return id
+		end)
+		task.wait(0.3)
+		me.fixed = 0
+		push(me, { "interact", id })
+		wait("gets on", 4, function() return me.mount and me.mount.e == id and me.mount.by == steers end)
+	end
+	local papers = 0
+	-- Asks the server itself whether the vehicle and its rider are where the game thinks
+	local function agrees(what: string, by: number?)
+		task.wait(0.6)
+		local d, m = me.driven, me.mount
+		local p = if d then d.position else nil
+		if p then
+			papers += 1
+			console(string.format("execute positioned %.3f %.3f %.3f if entity @e[tag=%s,distance=..%.2f] run give %s paper", p.x, p.y, p.z, tag, by or 0.1, mc))
+			wait(what .. ": the server has it in the same place", 4, function() return total("paper") >= papers end)
+		end
+		papers += 1
+		local feet = me.state.position
+		console(string.format("execute positioned %.3f %.3f %.3f if entity %s run give %s paper", feet.x, feet.y, feet.z, `@a[name="{mc}",distance=..{by or 0.1}]`, mc))
+		wait(what .. ": and us on its back", 4, function() return total("paper") >= papers end)
+		assert(me.fixed == 0 and m, `{what}: put back {me.fixed} times`)
+	end
+	local function getOff()
+		local moved = me.teleports
+		me.forward, me.left_, me.jump, me.sprint = 0, 0, false, false
+		me.sneak = true
+		wait("gets off", 4, function() return not me.mount and me.teleports > moved end)
+		me.sneak = false
+		task.wait(0.4)
+		moved = me.teleports
+		me.forward = 1
+		task.wait(0.5)
+		me.forward = 0
+		task.wait(0.3)
+		assert(me.teleports == moved, "can't walk after getting off")
+		console(`kill @e[tag={tag}]`)
+		console(`tp {mc} {ox + 0.5} -60 0.5 0 0`)
+		wait("back at the start", 4, function() return me.teleports > moved and me.state.onGround end)
+	end
+	local function went(): number return (me.driven and me.driven.position.z or me.state.position.z) end
+	local saddle = `,Tame:1b,equipment:\{saddle:\{id:"minecraft:saddle"\}\}`
+
+	if part == 3 then
+	getOn("horse", saddle .. `,attributes:[\{id:"minecraft:movement_speed",base:0.3\},\{id:"minecraft:jump_strength",base:0.8\}]`, nil, "horse")
+	assert(math.abs(me.mount.speed - 0.3) < 1e-4 and math.abs(me.mount.jump - 0.8) < 1e-4, "knows this horse's speed and jump")
+	console(`fill {ox - 8} -60 12 {ox + 8} -60 60 stone`)
+	console(`fill {ox - 8} -59 20 {ox + 8} -59 20 oak_fence`)
+	task.wait(1)
+	me.forward = 1
+	wait("gallops up a step", 4, function() return went() > 14 and me.driven.position.y == -59 end)
+	task.wait(1)
+	assert(went() < 20, "through the fence")
+	agrees("horse")
+	me.forward = 0
+	me.jump = true
+	task.wait(0.6)
+	me.forward, me.jump = 1, false
+	wait("leaps over the fence", 3, function() return went() > 22 and me.driven.ground end)
+	assert(me.leaps == 1)
+	me.yaw = 90
+	task.wait(0.3)
+	me.forward = 0
+	task.wait(0.5)
+	agrees("after the leap")
+	push(me, { "inside" })
+	wait("looks in its saddle", 4, function() return me.bag.window.kind == "mount" and has(100, "saddle") end)
+	assert(me.bag.window.size == 2, me.bag.window.size)
+	play(me.bag:quick(100, os.clock()))
+	wait("takes it off, and can't steer any more", 4, function() return total("saddle") == 1 and me.mount and not me.mount.by end)
+	close()
+	getOff()
+	console(`fill {ox - 8} -60 10 {ox + 8} -59 60 air`)
+	console("clear " .. mc)
+	papers = 0
+
+	getOn("donkey", saddle .. ",ChestedHorse:1b", nil, "horse")
+	push(me, { "inside" })
+	wait("a donkey has bags", 4, function() return me.bag.window.kind == "mount" and me.bag.window.size == 17 end)
+	close()
+	getOff()
+
+	console(`fill {ox - 8} -62 2 {ox + 8} -61 60 water`)
+	task.wait(1)
+	getOn("oak_chest_boat", "", `{ox + 0.5} -60.5 3.5`, "boat")
+	me.forward = 1
+	task.wait(3)
+	local fast = me.driven.velocity
+	assert(math.abs(fast.z - 0.4) < 0.01 and me.fixed == 0, `a boat goes 8 blocks a second, not {fast.z * 20}`)
+	me.forward, me.left_ = 0, 1
+	task.wait(1)
+	assert(me.driven.yaw < -90, "turns left")
+	me.left_ = 0
+	task.wait(3)
+	agrees("boat")
+	assert(went() > 25 and me.driven.place == "water", went())
+	push(me, { "inside" })
+	wait("it has room inside", 4, function() return me.bag.window.kind == "generic_9x3" end)
+	close()
+	getOff()
+
+	-- With someone else, who moves to the back for a player
+	getOn("oak_boat", `,Passengers:[\{id:"minecraft:villager",Tags:["{tag}"]\}]`, `{ox + 0.5} -60.5 3.5`, "boat")
+	assert(math.abs(me.mount.seat[3] - 0.2) < 1e-3, "sits in front")
+	wait("sees who sits in the back", 4, function()
+		for _, l in me.looks do if l.o and l.o[1] == me.mount.e and l.p == 4 and math.abs(l.o[4] + 0.4) < 1e-3 then return true end end
+		return false
+	end)
+	agrees("together")
+	getOff()
+
+	-- As a cheater would: the server puts it back, and the game goes along
+	getOn("oak_boat", "", `{ox + 0.5} -60.5 3.5`, "boat")
+	local s0 = me.driven.position
+	me.driven.position = { x = s0.x, y = s0.y, z = s0.z + 25 }
+	wait("the server won't have it", 4, function() return me.fixed > 0 end)
+	task.wait(1)
+	me.fixed = 0
+	assert(went() < 12, went())
+	me.forward = 1
+	task.wait(1)
+	me.forward = 0
+	task.wait(2.5)
+	agrees("after being put back")
+	getOff()
+
+	getOn("nautilus", saddle .. ",Owner:[I;0,0,0,1]", `{ox + 0.5} -61.2 2.6`, "nautilus")
+	me.pitch, me.forward = 0, 1
+	task.wait(2)
+	me.forward = 0
+	task.wait(1.5)
+	assert(went() > 15, went())
+	agrees("nautilus")
+	getOff()
+
+	else
+	getOn("camel", saddle, nil, "camel")
+	me.forward, me.sprint = 1, true
+	task.wait(1.5)
+	me.jump = true
+	task.wait(0.6)
+	me.jump = false
+	task.wait(1)
+	assert(went() > 18 and me.leaps == 1, `{went()} {me.leaps}`)
+	me.forward, me.sprint = 0, false
+	task.wait(0.7)
+	agrees("camel")
+	getOff()
+	getOn("camel", saddle .. ",LastPoseTick:-1L", nil, "camel")
+	assert(me.mount.sits, "it's lying down")
+	me.forward = 1
+	wait("a camel that lies down gets up and goes", 6, function() return went() > 6 end)
+	me.forward = 0
+	task.wait(0.6)
+	agrees("camel that lay down")
+	getOff()
+
+	getOn("happy_ghast", `,equipment:\{body:\{id:"minecraft:white_harness"\}\}`, `{ox + 0.5} -60 5`, "ghast")
+	me.jump = true
+	task.wait(3)
+	me.jump, me.forward, me.pitch = false, 1, -10
+	task.wait(4)
+	me.forward, me.pitch = 0, 0
+	task.wait(2.5)
+	assert(me.driven.position.y > -56 and went() > 13, `{me.driven.position.y} {went()}`)
+	agrees("happy ghast")
+	getOff()
+
+	console("clear " .. mc)
+	papers = 0
+	console(`item replace entity {mc} hotbar.1 with carrot_on_a_stick`)
+	wait("has a carrot on a stick", 4, function() return has(1, "carrot_on_a_stick") end)
+	push(me, { "slot", 0 })
+	getOn("pig", saddle, nil, nil)
+	push(me, { "slot", 1 })
+	wait("steers a pig with it", 4, function() return me.driven end)
+	task.wait(1)
+	push(me, { "item" })
+	wait("and spurs it on", 4, function() return me.mount.boost and me.driven.boosted end)
+	task.wait(2)
+	assert(went() > 10, went())
+	agrees("pig", 0.8) -- it never stands still
+	push(me, { "slot", 0 })
+	wait("until it's put away", 4, function() return not me.driven end)
+	getOff()
+
+	console(`fill {ox - 1} -61 2 {ox + 1} -61 60 lava`)
+	console("clear " .. mc)
+	papers = 0
+	console(`item replace entity {mc} hotbar.0 with warped_fungus_on_a_stick`)
+	wait("has a fungus on a stick", 4, function() return has(0, "warped_fungus_on_a_stick") end)
+	console(`effect give {mc} fire_resistance infinite 0 true`)
+	getOn("strider", saddle, `{ox + 0.5} -60.5 3.2`, "strider")
+	task.wait(2.5)
+	assert(math.abs(me.driven.position.y + 60.5) < 0.05 and went() > 11, `{me.driven.position.y} {went()}`)
+	agrees("strider on lava", 2) -- nor does it
+	me.yaw = 90 -- onto land
+	wait("walks out of the lava", 5, function() return me.driven.position.y > -60.01 end)
+	getOff()
+	console(`fill {ox - 1} -61 2 {ox + 1} -61 60 stone`)
+
+	-- Things that go by themselves
+	console(`fill {ox} -61 2 {ox} -61 40 redstone_block`)
+	console(`fill {ox} -60 2 {ox} -60 40 powered_rail`)
+	task.wait(0.5)
+	getOn("minecart", "", `{ox + 0.5} -60 4.5`, nil)
+	me.forward = 1
+	wait("a minecart takes them along", 8, function() return went() > 20 end)
+	assert(me.fixed == 0)
+	getOff()
+	end
+	assert(me.health == 20, "got hurt somewhere: " .. me.health)
+	print("RIDDEN " .. part)
+	elseif part == 2 then
 	-- Trading, cutting stone, banners, enchanting, a beacon, books and names
 	here()
 	local function hear(what: string): boolean
@@ -295,7 +576,7 @@ elseif count == 1 then
 	push(me, { "pick", me.bag.window.id, 0, 1 })
 	wait("notices it's sold out", 4, function() return me.choices.list[1][4] == 1 and me.choices.list[2][4] == 0 end)
 	close()
-	console("kill @e[type=villager]")
+	console(`execute positioned {ox} -60 10 run kill @e[type=villager,distance=..20]`)
 	console("clear " .. mc)
 	console(`give {mc} stone 10`)
 	open("stonecutter", "stonecutter")
@@ -414,7 +695,7 @@ elseif count == 1 then
 	-- What things look and sound like
 	console(`tp {mc} {ox + 0.5} -60 0.5 0 0`)
 	task.wait(0.6)
-	console("kill @e[type=sheep]")
+	console(`execute positioned {ox} -60 10 run kill @e[type=sheep,distance=..20]`)
 	console(`summon sheep {ox + 3.5} -60 3.5 \{NoAI:1b,Age:-20000,Color:14b\}`)
 	console(`summon armor_stand {ox - 2.5} -60 3.5 \{Invisible:1b,CustomNameVisible:1b,CustomName:"Shop"\}`)
 	console(`summon item {ox + 0.5} -59.5 4.5 \{Item:\{id:"minecraft:diamond",count:3\},PickupDelay:32767\}`)
@@ -435,7 +716,7 @@ elseif count == 1 then
 		{ "villager", 'VillagerData:{profession:"minecraft:farmer",level:3,type:"minecraft:desert"}', "desert/farmer/gold" }, { "tropical_fish", "Variant:184615425", "b/3/1/11" },
 		{ "fox", 'Type:"snow",Sitting:1b', "snow", function(l) return l.p == 4 end }, { "parrot", "Variant:2", "green" }, { "rabbit", "RabbitType:3", "white_splotched" }, { "llama", "Variant:3", "gray" },
 		{ "mooshroom", 'Type:"brown"', "brown" }, { "panda", 'MainGene:"brown",HiddenGene:"brown"', "brown" }, { "frog", 'variant:"minecraft:cold"', "cold" },
-		{ "copper_golem", 'weather_state:"oxidized"', "oxidized" }, { "bee", "HasNectar:1b", "/nectar" }, { "pufferfish", "PuffState:2", "2" }, { "salmon", 'type:"large"', "large" },
+		{ "copper_golem", 'weather_state:"oxidized",next_weather_age:-2L', "oxidized" }, { "bee", "HasNectar:1b", "/nectar" }, { "pufferfish", "PuffState:2", "2" }, { "salmon", 'type:"large"', "large" },
 	}
 	for i, k in kinds do console(`summon {k[1]} {ox - 3.5 + i % 5} -60 {6.5 + i // 5} \{NoAI:1b,Silent:1b,Tags:["kinds"],{k[2]}\}`) end
 	for _, k in kinds do
@@ -447,9 +728,9 @@ elseif count == 1 then
 	local dressed = looks("villager", function(l) return l.w and l.w.helmet and l.w.helmet[1] == "iron_helmet" and l.w.main_hand and l.w.main_hand[1] == "iron_sword" end)
 	wait("what a villager wears and holds", 5, dressed)
 	local dresser = dressed()
-	console("damage @e[type=villager,limit=1] 1")
+	console(`execute positioned {ox} -60 10 run damage @e[type=villager,limit=1,distance=..20] 1`)
 	wait("someone gets hurt", 5, function() return me.acts[dresser] == 2 end)
-	console("kill @e[type=villager]")
+	console(`execute positioned {ox} -60 10 run kill @e[type=villager,distance=..20]`)
 	wait("and dies", 5, function() return me.acts[dresser] == 3 and me.sounds["entity.villager.death"] ~= nil end)
 	console(`playsound minecraft:block.bell.use block @a {ox} -60 0`)
 	wait("a bell", 4, function() return me.sounds["block.bell.use"] ~= nil end)

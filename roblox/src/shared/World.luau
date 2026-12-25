@@ -24,7 +24,7 @@ type Guess = { truth: number, expires: number }
 local World = {}
 World.__index = World
 export type World = typeof(setmetatable(
-	{} :: { looks: { [number]: Look }, chunks: { [string]: Chunk }, guesses: { [string]: Guess } },
+	{} :: { looks: { [number]: Look }, chunks: { [string]: Chunk }, guesses: { [string]: Guess }, bumps: { Box } },
 	World
 ))
 
@@ -49,7 +49,7 @@ local function key(x: number, z: number): string
 end
 
 function World.new(): World
-	return setmetatable({ looks = {}, chunks = {}, guesses = {} }, World)
+	return setmetatable({ looks = {}, chunks = {}, guesses = {}, bumps = {} }, World)
 end
 
 -- The section wire format is in docs/protocol.md: a palette, then runs in y, z, x order.
@@ -213,6 +213,16 @@ function World.expire(self: World, now: number): { { number } }
 	return undone
 end
 
+-- What fluid is in a block, how high it stands there, and whether it's still
+function World.fluid(self: World, x: number, y: number, z: number): (string?, number, boolean)
+	local state = self:get(x, y, z)
+	local look = self:look(state or 0)
+	if not look.fluid then return nil, 0, false end
+	local level = if look.name == look.fluid then tonumber(string.match(look.properties or "", "level=(%d+)")) or 0 else 0
+	if self:look(self:get(x, y + 1, z) or 0).fluid == look.fluid then return look.fluid, 1, level == 0 end
+	return look.fluid, (if level == 0 or level >= 8 then 8 else 8 - level) / 9, level == 0
+end
+
 -- Every box you could bump into inside the given space.
 function World.solids(self: World, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): { Box }
 	local list = {}
@@ -229,7 +239,20 @@ function World.solids(self: World, x0: number, y0: number, z0: number, x1: numbe
 			end
 		end
 	end
+	for _, b in self.bumps do -- boats and such
+		if b[1] < x1 and b[4] > x0 and b[2] < y1 and b[5] > y0 and b[3] < z1 and b[6] > z0 then table.insert(list, b) end
+	end
 	return list
+end
+
+-- What someone at `feet` bumps into, if it's this kind of thing
+function World.bump(kind: string, at: { number }, wide: number, tall: number, feet: number): Box?
+	if not (string.find(kind, "_boat$") or string.find(kind, "_raft$") or kind == "shulker" or kind == "happy_ghast") then return nil end
+	if kind == "happy_ghast" and feet < at[2] + tall - 1e-3 then return nil end -- only its back holds
+	-- We know its place to a thousandth, and Minecraft forgives nothing on the wrong side of that
+	local half, top = wide / 2 + 0.002, at[2] + tall + 0.002
+	if feet < top and feet > top - 0.01 then top = feet end
+	return { at[1] - half, at[2], at[3] - half, at[1] + half, top, at[3] + half }
 end
 
 return World

@@ -4,12 +4,14 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.farlands.bridge.Host;
 import dev.farlands.bridge.RobloxIdentity;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.IntConsumer;
+import java.util.function.Consumer;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -32,7 +34,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.*;
 final class Creatures {
     private static final class Seen {
         final String type;
-        Host.Spot at;
+        volatile Host.Spot at;
         final JsonObject look = new JsonObject();
         final JsonObject wears = new JsonObject();
         double scale = 1;
@@ -41,11 +43,45 @@ final class Creatures {
         int[] riders = {};
         final Map<String, Object> known = new HashMap<>(); // for Kinds
         final boolean headed;
+        double speed, jump, step, fly; // only for what can be steered
+        int[] boost; // how often it was spurred on, and for how many ticks the last time
+        boolean sits, cold, still;
 
         Seen(String type, Host.Spot at, boolean headed) {
             this.headed = headed;
             this.type = type;
             this.at = at;
+            if (Mount.steering(type) == null || !headed) return;
+            speed = ServerBlocks.usual(type, org.bukkit.attribute.Attribute.MOVEMENT_SPEED);
+            jump = ServerBlocks.usual(type, org.bukkit.attribute.Attribute.JUMP_STRENGTH);
+            step = ServerBlocks.usual(type, org.bukkit.attribute.Attribute.STEP_HEIGHT);
+            fly = ServerBlocks.usual(type, org.bukkit.attribute.Attribute.FLYING_SPEED);
+        }
+    }
+
+    /**
+     * What the player themselves sits on.
+     *
+     * @param by how they steer it, if they do
+     * @param needs what they have to hold for that, or null
+     * @param tell what the game has to know about it
+     */
+    record Mount(int entity, Seen on, String by, String needs, JsonObject tell) {
+        Host.Spot at() {
+            return on.at;
+        }
+
+        /** The rules a kind follows when it's steered, or null if it never is. */
+        static String steering(String type) {
+            if (type.endsWith("_boat") || type.endsWith("_raft")) return "boat";
+            return switch (type) {
+                case "horse", "donkey", "mule", "skeleton_horse", "zombie_horse" -> "horse";
+                case "camel", "camel_husk" -> "camel";
+                case "nautilus", "zombie_nautilus" -> "nautilus";
+                case "pig", "strider" -> type;
+                case "happy_ghast" -> "ghast";
+                default -> null;
+            };
         }
     }
 
@@ -54,22 +90,28 @@ final class Creatures {
     private final String id;
     private final Map<Integer, Seen> seen = new HashMap<>();
     private final Map<UUID, String> names = new HashMap<>();
-    /** Told when the player themselves gets onto something (its number), or off again (-1). */
-    private final IntConsumer riding;
+    /** Told when what they ride, or something about it, may have changed. */
+    private final Runnable riding;
+    /** Told when the server puts what they steer somewhere else. */
+    private final Consumer<Host.Spot> corrected;
+    /** What they're on, or null. Read from other threads too. */
+    volatile Mount mount;
     private int me;
     private String world = "";
 
-    Creatures(ServerBlocks blocks, Host host, String id, IntConsumer riding) {
+    Creatures(ServerBlocks blocks, Host host, String id, Runnable riding, Consumer<Host.Spot> corrected) {
         this.blocks = blocks;
         this.host = host;
         this.id = id;
         this.riding = riding;
+        this.corrected = corrected;
     }
 
     void entered(String world, int me) {
         this.world = world;
         this.me = me;
         seen.clear();
+        mount = null;
     }
 
     /** Where one of them is, or null. */
@@ -101,7 +143,13 @@ final class Creatures {
                 if (at != null) placed(p.getId(), at, p.getYRot(), p.getXRot());
             }
             case ClientboundTeleportEntityPacket p -> {
-                if (p.getRelatives().isEmpty()) placed(p.getId(), p.getPosition(), p.getYRot(), p.getXRot());
+                if (!p.getRelatives().isEmpty()) return true;
+                placed(p.getId(), p.getPosition(), p.getYRot(), p.getXRot());
+                if (mounted(p.getId())) corrected.accept(new Host.Spot(p.getPosition().getX(), p.getPosition().getY(), p.getPosition().getZ(), p.getYRot(), p.getXRot()));
+            }
+            case ClientboundMoveVehiclePacket p -> {
+                Vector3d at = p.getPosition();
+                if (mount != null) corrected.accept(new Host.Spot(at.getX(), at.getY(), at.getZ(), p.getYRot(), p.getXRot()));
             }
             case ClientboundAddEntityPacket p -> {
                 String type = p.getType().name().toLowerCase(Locale.ROOT);
@@ -123,6 +171,10 @@ final class Creatures {
             }
             case ClientboundRemoveEntitiesPacket p -> {
                 for (int e : p.getEntityIds()) {
+                    if (mounted(e)) {
+                        mount = null;
+                        riding.run();
+                    }
                     seen.remove(e);
                     host.despawn(id, e);
                 }
@@ -138,6 +190,7 @@ final class Creatures {
                 for (EntityMetadata<?, ?> m : p.getMetadata()) data(s, m.getId(), m.getValue());
                 size(s);
                 host.look(id, p.getEntityId(), s.look);
+                if (s.riders.length > 0) carry(p.getEntityId(), s);
             }
             case ClientboundSetEquipmentPacket p -> {
                 Seen s = seen.get(p.getEntityId());
@@ -150,13 +203,21 @@ final class Creatures {
                 if (s.wears.isEmpty()) s.look.remove("w");
                 else s.look.add("w", s.wears);
                 host.look(id, p.getEntityId(), s.look);
+                if (mounted(p.getEntityId())) carry(p.getEntityId(), s);
             }
             case ClientboundUpdateAttributesPacket p -> {
                 Seen s = seen.get(p.getEntityId());
                 if (s == null) return false; // their own
-                for (Attribute a : p.getAttributes()) if (is(a, AttributeType.Builtin.SCALE)) s.scale = value(a, null);
+                for (Attribute a : p.getAttributes()) {
+                    if (is(a, AttributeType.Builtin.SCALE)) s.scale = value(a, null);
+                    else if (is(a, AttributeType.Builtin.MOVEMENT_SPEED)) s.speed = value(a, null);
+                    else if (is(a, AttributeType.Builtin.JUMP_STRENGTH)) s.jump = value(a, null);
+                    else if (is(a, AttributeType.Builtin.STEP_HEIGHT)) s.step = value(a, null);
+                    else if (is(a, AttributeType.Builtin.FLYING_SPEED)) s.fly = value(a, null);
+                }
                 size(s);
                 host.look(id, p.getEntityId(), s.look);
+                if (s.riders.length > 0) carry(p.getEntityId(), s);
             }
             case ClientboundSwingAnimationPacket p -> host.act(id, p.getEntityId(), 1);
             case ClientboundHurtAnimationPacket p -> host.act(id, p.getId(), 2);
@@ -170,16 +231,12 @@ final class Creatures {
                 if (at != null) host.sound("take" + p.getCollectedEntityId(), world, "entity.item.pickup", at.x(), at.y(), at.z(), 0.3f, 1);
             }
             case ClientboundSetPassengersPacket p -> {
-                boolean mine = false;
-                for (int r : p.getPassengerIds()) mine |= r == me;
                 Seen s = seen.get(p.getEntityId());
-                if (s != null) {
-                    for (int r : s.riders) seat(r, false);
-                    for (int r : p.getPassengerIds()) seat(r, true);
-                    s.riders = p.getPassengerIds();
-                    carry(s);
-                }
-                if (mine) riding.accept(p.getEntityId());
+                if (s == null) return true;
+                int[] before = s.riders;
+                s.riders = p.getPassengerIds();
+                for (int r : before) if (Arrays.stream(s.riders).noneMatch(n -> n == r)) off(p.getEntityId(), r);
+                carry(p.getEntityId(), s);
             }
             default -> {
                 return false;
@@ -206,14 +263,29 @@ final class Creatures {
         return base * (1 + more) * times;
     }
 
-    private void seat(int rider, boolean on) {
+    private boolean mounted(int entity) {
+        Mount m = mount;
+        return m != null && m.entity == entity;
+    }
+
+    private void off(int vehicle, int rider) {
+        if (rider == me && mounted(vehicle)) {
+            mount = null;
+            riding.run();
+        }
         Seen r = seen.get(rider);
-        if (r == null) return;
-        Kinds.sit(r.look, on);
+        if (r == null || !r.look.has("o") || r.look.getAsJsonArray("o").get(0).getAsInt() != vehicle) return; // on something else by now
+        r.look.remove("o");
+        Kinds.sit(r.look, false);
         host.look(id, rider, r.look);
     }
 
     private void data(Seen s, int n, Object value) {
+        if (value instanceof Integer ticks && (n == blocks.pigBoost && s.type.equals("pig") || n == blocks.striderBoost && s.type.equals("strider"))) {
+            s.boost = new int[]{s.boost == null ? 1 : s.boost[0] + 1, ticks};
+        } else if (n == blocks.striderCold && s.type.equals("strider") && value instanceof Boolean b) s.cold = b;
+        else if (n == blocks.camelPose && s.type.startsWith("camel") && value instanceof Long since) s.sits = since < 0;
+        else if (n == blocks.ghastStill && s.type.equals("happy_ghast") && value instanceof Boolean b) s.still = b;
         if (blocks.kinds.read(s.type, s.known, n, value, s.look)) return;
         if (n == blocks.flags && value instanceof Byte b) flag(s.look, "h", (b & 0x20) != 0); // can't be seen
         else if (n == blocks.name && value instanceof Optional<?> o) name(s, o.orElse(null));
@@ -299,15 +371,87 @@ final class Creatures {
     private void move(int entity, Seen s, Host.Spot to) {
         s.at = to;
         host.move(id, entity, to);
-        if (s.riders.length > 0) carry(s);
+        for (int r : s.riders) { // they're wherever this is, and the game works that out itself
+            Seen rider = seen.get(r);
+            if (rider != null) rider.at = new Host.Spot(to.x(), to.y(), to.z(), rider.at.yaw(), rider.at.pitch());
+        }
     }
 
-    /** Minecraft doesn't say where riders are: they're wherever what they sit on is. */
-    private void carry(Seen s) {
-        double top = s.at.y() + blocks.size(s.type)[1] * s.scale * 0.75;
-        for (int r : s.riders) {
-            Seen rider = seen.get(r);
-            if (rider != null && rider != s) move(r, rider, new Host.Spot(s.at.x(), top - 0.5, s.at.z(), rider.at.yaw(), rider.at.pitch()));
+    /** Gives everyone on it their seat. Minecraft doesn't say where riders are: that follows from what they sit on. */
+    private void carry(int vehicle, Seen s) {
+        for (int i = 0; i < s.riders.length; i++) {
+            if (s.riders[i] == me) {
+                mount(vehicle, s, i);
+                continue;
+            }
+            Seen r = seen.get(s.riders[i]);
+            if (r == null || r == s) continue;
+            JsonArray on = new JsonArray();
+            on.add(vehicle);
+            on.addAll(seat(s, i, r.type, (float) r.scale * (r.baby ? 0.5f : 1)));
+            r.look.add("o", on);
+            Kinds.sit(r.look, true);
+            host.look(id, s.riders[i], r.look);
         }
+    }
+
+    private void mount(int vehicle, Seen s, int place) {
+        JsonObject e = new JsonObject();
+        double size = s.scale * (s.baby ? 0.5 : 1);
+        float[] usual = blocks.size(s.type);
+        e.addProperty("e", vehicle);
+        e.addProperty("k", s.type);
+        e.add("seat", seat(s, place, "player", 1));
+        e.addProperty("wide", round(usual[0] * size));
+        e.addProperty("tall", round((usual[1] - (s.sits ? 1.43 : 0)) * size));
+        String by = place > 0 || s.look.has("o") ? null : Mount.steering(s.type);
+        if (by != null && s.headed && !s.wears.has(by.equals("ghast") ? "body" : "saddle") || s.still) by = null;
+        if (by != null && s.headed) {
+            e.addProperty("speed", round(by.equals("ghast") ? s.fly : s.speed));
+            e.addProperty("jump", round(s.jump));
+            e.addProperty("step", round(s.step));
+            if (s.boost != null) {
+                JsonArray boost = new JsonArray();
+                for (int n : s.boost) boost.add(n);
+                e.add("boost", boost);
+            }
+            flag(e, "sits", s.sits);
+            flag(e, "cold", s.cold);
+        }
+        // Things with room of their own: their window opens instead of the bag
+        flag(e, "bag", s.type.contains("chest_") && !s.headed || by != null && List.of("horse", "camel", "nautilus").contains(by));
+        mount = new Mount(vehicle, s, by, "pig".equals(by) ? "carrot_on_a_stick" : "strider".equals(by) ? "warped_fungus_on_a_stick" : null, e);
+        riding.run();
+    }
+
+    private static double round(double v) {
+        return Math.round(v * 1e5) / 1e5;
+    }
+
+    /** Where the rider's feet are, from the vehicle's, if that faces +z. */
+    private JsonArray seat(Seen s, int place, String rider, float size) {
+        double scale = s.scale * (s.baby ? 0.5 : 1), tall = blocks.size(s.type)[1];
+        boolean animal = blocks.alive(rider) && !rider.equals("player");
+        double x = 0, y, z;
+        if ("boat".equals(Mount.steering(s.type))) {
+            y = s.type.endsWith("_raft") ? tall * 8 / 9 : tall / 3;
+            z = s.riders.length < 2 ? s.type.contains("chest_") ? 0.15 : 0 : (place == 0 ? 0.2 : -0.6) + (animal ? 0.2 : 0);
+        } else if (s.type.startsWith("camel")) {
+            y = tall - (s.baby ? 0.09375 : 0.375) - (s.sits ? 1.23 : 0);
+            z = s.riders.length < 2 || place == 0 ? 0.5 : -0.7;
+            if (s.riders.length > 1 && animal) z += 0.2;
+        } else {
+            float[][] seats = blocks.seats(s.type);
+            float[] at = seats[Math.min(place, seats.length - 1)];
+            x = at[0];
+            y = at[1];
+            z = at[2];
+        }
+        float[] own = blocks.sits(rider);
+        JsonArray a = new JsonArray();
+        a.add(Math.round((x * scale - own[0] * size) * 1000) / 1000.0);
+        a.add(Math.round((y * scale - own[1] * size) * 1000) / 1000.0);
+        a.add(Math.round((z * scale - own[2] * size) * 1000) / 1000.0);
+        return a;
     }
 }

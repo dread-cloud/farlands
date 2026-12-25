@@ -14,6 +14,7 @@ local Pixels = require("../src/shared/Pixels")
 local Quality = require("../src/shared/Quality")
 local Recipes = require("../src/shared/Recipes")
 local Replicator = require("../src/shared/Replicator")
+local Ride = require("../src/shared/Ride")
 local Touch = require("../src/shared/Touch")
 local Words = require("../src/shared/Words")
 local World = require("../src/shared/World")
@@ -204,7 +205,145 @@ check("caves are drawn from inside", Mesher.wanted(w, 0, 0, 0, 0, 1, 0))
 w:set(3, 70, 3, 0)
 check("a hole in the ground is noticed", w:floor(0, 0) == 0)
 
+-- Riding, against the speeds and heights Minecraft is known for (blocks a second, blocks)
+do
+	local land = World.new()
+	land:addLooks(LOOKS)
+	land:addLooks({ ["7"] = { n = "blue_ice", c = 0, o = 1, b = 1 }, ["8"] = { n = "lava", p = "level=0", c = 0, f = "lava", b = 0 }, ["9"] = { n = "water", p = "level=4", c = 0, f = "water", b = 0 } })
+	for x = -2, 2 do for z = -2, 30 do land:addChunk(x, z, { FLOOR }) end end
+	local function fill(state: number, y0: number, y1: number, z0: number, z1: number)
+		for y = y0, y1 do for z = z0, z1 do for x = -3, 3 do land:set(x, y, z, state) end end end
+	end
+	local function mount(by: string, more: any?): any
+		local m: any = { e = 1, k = by, by = by, seat = { 0, 1, 0 }, wide = 1.3964844, tall = 1.6, speed = 0.225, jump = 0.7, step = 1, at = { 0.5, 1, 0.5, 0, 0 } }
+		if by == "boat" then m.wide, m.tall = 1.375, 0.5625 end
+		for k, v in more or {} do m[k] = v end
+		return m
+	end
+	local function ride(s: any, m: any, change: any, ticks: number, each: ((any) -> ())?): any
+		local i: any = { forward = 0, left = 0, yaw = 0, pitch = 0, jump = false, sprint = false }
+		for k, v in change do i[k] = v end
+		for _ = 1, ticks do
+			s = Ride.step(s, m, i, land)
+			if each then each(s) end
+		end
+		return s
+	end
+	-- How fast it ends up going
+	local function pace(m: any, change: any, ticks: number?): number
+		local a = ride(Ride.start(m), m, change, ticks or 60)
+		local b = ride(a, m, change, 1)
+		return math.sqrt((b.position.x - a.position.x) ^ 2 + (b.position.y - a.position.y) ^ 2 + (b.position.z - a.position.z) ^ 2) * 20
+	end
+	local GO = { forward = 1 }
+
+	check("a horse runs", near(pace(mount("horse"), GO), 9.71, 0.02), pace(mount("horse"), GO))
+	check("backwards slower", near(pace(mount("horse"), { forward = -1 }), 9.71 / 4, 0.02))
+	check("a camel walks", near(pace(mount("camel", { speed = 0.09 }), GO), 3.88, 0.02))
+	check("and runs", near(pace(mount("camel", { speed = 0.09 }), { forward = 1, sprint = true }), 8.2, 0.02))
+	check("a pig trots by itself", near(pace(mount("pig", { speed = 0.25 }), {}), 2.48, 0.01), pace(mount("pig", { speed = 0.25 }), {}))
+	check("a happy ghast floats along", near(pace(mount("ghast", { speed = 0.05, wide = 4, tall = 4, at = { 0.5, 20, 0.5, 0, 0 } }), GO, 200), 3.6, 0.05), pace(mount("ghast", { speed = 0.05, at = { 0.5, 20, 0.5, 0, 0 } }), GO, 200))
+	local h = ride(Ride.start(mount("ghast", { speed = 0.05, at = { 0.5, 20, 0.5, 0, 0 } })), mount("ghast", { speed = 0.05 }), {}, 40)
+	check("and stays up", h.position.y == 20)
+	check("no saddle, no steering", Ride.step(h, mount("horse", { by = false }), { forward = 1, left = 0, yaw = 0, pitch = 0, jump = false, sprint = false }, land) == h)
+
+	-- Leaping
+	local function leap(m: any, hold: number, change: any?): (number, number, any)
+		local s = ride(Ride.start(m), m, {}, 5)
+		local top, told = 1, 0
+		local held: any, free: any = { jump = true }, {}
+		for k, v in change or {} do held[k], free[k] = v, v end
+		s = ride(s, m, held, hold)
+		s = ride(s, m, free, 40, function(now) top = math.max(top, now.position.y) told = now.leap or told end)
+		return top - 1, told, s
+	end
+	local high, told = leap(mount("horse", { jump = 1 }), 11)
+	check("the best horse jumps over five blocks", told == 100 and near(high, 5.92, 0.01), high)
+	high, told = leap(mount("horse", { jump = 1 }), 4)
+	check("a short press jumps lower", told == 30 and high > 1 and high < 2.5, high)
+	local _, _, landed = leap(mount("horse"), 11, GO)
+	check("it lands again", landed.position.y == 1 and landed.ground)
+	local _, dashed, after = leap(mount("camel", { speed = 0.09, jump = 0.42 }), 11)
+	check("a camel dashes ahead", dashed == 100 and after.position.z > 9 and after.rest > 0, after.position.z)
+
+	-- Steps, walls and edges
+	for z = 6, 40 do for x = -3, 3 do land:set(x, 1, z, 1) end end
+	for z = 9, 40 do for x = -3, 3 do land:set(x, 2, z, 1) land:set(x, 3, z, 1) end end
+	h = ride(Ride.start(mount("horse")), mount("horse"), GO, 60)
+	check("a horse walks up a block, not two", h.position.y == 2 and near(h.position.z, 9 - 1.3964844 / 2), `{h.position.y} {h.position.z}`)
+	h = ride(Ride.start(mount("boat")), mount("boat"), GO, 200)
+	check("a boat doesn't climb at all", h.position.y == 1 and near(h.position.z, 6 - 1.375 / 2), `{h.position.y} {h.position.z}`)
+	fill(0, 1, 3, 6, 40)
+
+	-- Boats
+	fill(4, 0, 0, -3, 400)
+	fill(1, -1, -1, -3, 400)
+	h = ride(Ride.start(mount("boat", { at = { 0.5, 3, 0.5, 0, 0 } })), mount("boat"), {}, 100)
+	local floats = h.position.y
+	check("a boat floats", floats > 0.4 and floats < 0.89 and math.abs(h.velocity.y) < 1e-3 and h.place == "water", floats)
+	check("and rows", near(pace(mount("boat", { at = { 0.5, floats, 0.5, 0, 0 } }), GO, 100), 8, 0.02), pace(mount("boat", { at = { 0.5, floats, 0.5, 0, 0 } }), GO, 100))
+	h = ride(h, mount("boat"), { left = 1 }, 60)
+	check("left turns it left", near(h.turning, -10, 0.1) and h.yaw < -400, h.turning)
+	h = ride(Ride.start(mount("horse", { at = { 0.5, 1, 0.5, 0, 0 } })), mount("horse"), GO, 40)
+	check("a horse swims, slowly", h.position.y > -0.2 and h.position.z < 6 and h.position.z > 1, `{h.position.y} {h.position.z}`)
+	local mid = mount("nautilus", { speed = 1, wide = 0.875, tall = 0.95, at = { 0.5, 0, 0.5, 0, 0 } })
+	fill(4, 1, 6, -3, 400)
+	check("a nautilus swims where they look", near(pace(mid, GO), 0.0325 * 10 * 20, 0.05), pace(mid, GO))
+	h = ride(Ride.start(mid), mid, { forward = 1, pitch = -45 }, 12)
+	check("also up", h.position.y > 1 and near(h.position.y, h.position.z - 0.5, 0.05), `{h.position.y} {h.position.z}`)
+	h = ride(Ride.start(mount("boat", { at = { 0.5, 1.5, 0.5, 0, 0 } })), mount("boat"), {}, 20)
+	check("a boat sinks under water", h.place == "under" and h.position.y < 1.9)
+	fill(0, 1, 6, -3, 400)
+	fill(7, 0, 0, -3, 400)
+	check("a boat flies over blue ice", near(pace(mount("boat"), GO, 1), 0, 1.6) and near(pace(mount("boat"), GO, 90), 72.7 * (1 - 0.989 ^ 90), 1.5), pace(mount("boat"), GO, 90))
+
+	land.bumps = { World.bump("oak_boat", { 0.5, 1, 4.5 }, 1.375, 0.5625, 1) :: any }
+	h = ride(Ride.start(mount("boat")), mount("boat"), GO, 90)
+	check("boats bump into each other", near(h.position.z, 4.5 - 1.375, 0.003), h.position.z)
+	local on = Physics.start({ x = 0.5, y = 3, z = 4.5 })
+	for _ = 1, 40 do on = Physics.step(on, input({}), land) end
+	check("and you can stand on one", near(on.position.y, 1.5625, 0.003) and on.onGround, on.position.y)
+	check("not on a cow", World.bump("cow", { 0, 0, 0 }, 1, 1, 5) == nil and World.bump("happy_ghast", { 0, 0, 0 }, 4, 4, 1) == nil and World.bump("happy_ghast", { 0, 0, 0 }, 4, 4, 4) ~= nil)
+	land.bumps = {}
+
+	-- Lava
+	fill(8, 0, 0, -3, 400)
+	local strider = mount("strider", { speed = 0.175, wide = 0.9, tall = 1.7, at = { 0.5, 0.6, 0.5, 0, 0 } })
+	check("a strider walks on lava", near(pace(strider, {}), 4.24, 0.01), pace(strider, {}))
+	h = ride(Ride.start(strider), strider, {}, 60)
+	check("on top of it", h.position.y == 0.5 and h.ground)
+	strider.cold = 1
+	check("a cold one is slow", near(pace(strider, {}), 4.24 * 0.35 / 0.55, 0.05))
+
+	-- What the server adds
+	fill(1, 0, 0, -3, 400)
+	local pig = mount("pig", { speed = 0.25 })
+	h = Ride.start(pig)
+	local spurred = table.clone(pig)
+	spurred.boost = { 1, 200 }
+	Ride.update(h, pig, spurred)
+	h = ride(h, spurred, {}, 100)
+	local from = h.position.z
+	h = ride(h, spurred, {}, 1)
+	check("spurring a pig on makes it over twice as fast", near((h.position.z - from) * 20, 2.48 * 2.15, 0.1), (h.position.z - from) * 20)
+	h = ride(h, spurred, {}, 160)
+	check("for a while", h.boosted == nil)
+	local lying = mount("camel", { speed = 0.09, sits = 1 })
+	h = ride(Ride.start(lying), lying, GO, 40)
+	check("a camel takes its time to get up", near(h.position.z, 0.5) and not h.sits, h.position.z)
+	h = ride(h, lying, GO, 40)
+	check("and then goes", h.position.z > 2)
+	local seat = Ride.seat({ seat = { 0, 1, 0.5 } } :: any, { x = 10, y = 5, z = 10 }, 90)
+	check("the seat turns along", near(seat.x, 9.5) and near(seat.y, 6) and near(seat.z, 10), `{seat.x} {seat.z}`)
+	check("holds still where the ground isn't loaded", Ride.step(Ride.start(mount("horse", { at = { 900, 5, 0, 0, 0 } })), mount("horse"), { forward = 1, left = 0, yaw = 0, pitch = 0, jump = false, sprint = false }, land).position.y == 5)
+	check("falling water is no lake", select(2, land:fluid(0, 0, 0)) == 0)
+	land:set(0, 5, 0, 9)
+	check("shallow water is lower", near((select(2, land:fluid(0, 5, 0))) :: any, 4 / 9))
+end
+
 -- Inputs
+check("good ride", Inputs.check({ "ride", 1, 2, 3, 700, 90, 0, 511 }) and Inputs.check({ "leap", 100 }) and Inputs.check({ "inside" }))
+check("bad ride", not Inputs.check({ "ride", 1, 2, 3, 0, 90, 0, 512 }) and not Inputs.check({ "leap", 101 }) and not Inputs.check({ "leap", -1 }))
 check("good move", Inputs.check({ "move", 1.5, 2, 3, 90, 0, 1 }))
 for _, bad in { { "move", 0 / 0, 2, 3, 90, 0, 1 }, { "move", 1, 2, 3, 90, 0, 16 }, { "op", 1 }, { "dig", 1, 2, 3, 6 }, { "dig", 1.5, 2, 3, 1 }, { "slot", 9 }, { "slot" }, "move", {}, { "move", 1, 2, 3, 4, 5, 6, 7 }, { "move", math.huge, 0, 0, 0, 0, 0 }, { "use", 1, 2, 3, 1, {}, 0, 0 } } :: { any } do
 	check("refused", Inputs.check(bad) == nil)

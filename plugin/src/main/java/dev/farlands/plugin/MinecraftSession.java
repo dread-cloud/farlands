@@ -115,11 +115,12 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private boolean waiting = true;
     private double x, y, z;
     private float yaw, pitch;
-    private int flags;
+    private int pressed; // the keys Minecraft thinks are down: 2 sneak, 4 sprint, 8 jump, 16 forward, 32 back, 64 left, 128 right
     private Vector3i digging;
     private Direction digFace;
     private int digTicks = -1; // -1: not known yet
 
+    private String rides = "{}"; // what the game was last told about it
     private volatile String world = "";
     private volatile int entityId;
     private volatile int held; // the hotbar slot in hand
@@ -138,7 +139,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         session.setFlag(MinecraftConstants.CLIENT_PORT, Bukkit.getPort());
         session.addListener(this);
         windows = new Windows(plugin.blocks(), host, id, this::send);
-        creatures = new Creatures(plugin.blocks(), host, id, this::riding);
+        creatures = new Creatures(plugin.blocks(), host, id, this::riding, this::corrected);
         this.viewDistance = viewDistance;
     }
 
@@ -169,7 +170,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     void tick() {
         synchronized (inputs) {
             if (!inWorld || !loaded || closed) return;
-            long moves = inputs.stream().filter(i -> i.get(0).getAsString().equals("move")).count();
+            long moves = inputs.stream().filter(i -> moves(i)).count();
             int steps = moves > BACKLOG ? 2 : 1;
             for (int i = 0; i < steps; i++) {
                 while (!inputs.isEmpty()) {
@@ -184,6 +185,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             }
         }
         if (closed) return;
+        riding(); // they may have put the stick away
         windows.flush();
         showBar();
         if (!paced) return;
@@ -208,12 +210,29 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 yaw = in.get(4).getAsFloat();
                 pitch = Math.clamp(in.get(5).getAsFloat(), -90f, 90f);
                 int f = in.get(6).getAsInt(); // 1 on ground, 2 sneak, 4 sprint, 8 against a wall
-                if (((f ^ flags) & 2) != 0) send(new ServerboundPlayerInputPacket(false, false, false, false, false, (f & 2) != 0, (f & 4) != 0));
-                if (((f ^ flags) & 4) != 0) send(new ServerboundPlayerCommandPacket(entityId, (f & 4) != 0 ? PlayerState.START_SPRINTING : PlayerState.STOP_SPRINTING));
-                flags = f;
+                press(f & 6);
                 send(new ServerboundMovePlayerPosRotPacket((f & 1) != 0, (f & 8) != 0, x, y, z, yaw, pitch));
                 return true;
             }
+            case "ride" -> {
+                if (waiting) return false;
+                x = in.get(1).getAsDouble();
+                y = in.get(2).getAsDouble();
+                z = in.get(3).getAsDouble();
+                yaw = in.get(5).getAsFloat();
+                pitch = Math.clamp(in.get(6).getAsFloat(), -90f, 90f);
+                int f = in.get(7).getAsInt(); // 1 it's on the ground, 256 they steer it, and the keys
+                press(f & 254);
+                send(new ServerboundMovePlayerRotPacket(false, false, yaw, pitch));
+                Creatures.Mount on = creatures.mount;
+                if (on == null || (f & 256) == 0 || !steers(on)) return true;
+                boolean boat = on.by().equals("boat"), ahead = (f & 16) != 0, left = (f & 64) != 0, right = (f & 128) != 0;
+                send(new ServerboundMoveVehiclePacket(Vector3d.from(x, y, z), in.get(4).getAsFloat(), boat ? 0 : pitch / 2, (f & 1) != 0));
+                if (boat) send(new ServerboundPaddleBoatPacket(right && !left || ahead, left && !right || ahead));
+                return true;
+            }
+            case "leap" -> send(new ServerboundPlayerCommandPacket(entityId, PlayerState.START_HORSE_JUMP, in.get(1).getAsInt()));
+            case "inside" -> send(new ServerboundPlayerCommandPacket(entityId, PlayerState.OPEN_VEHICLE_INVENTORY));
             case "teleported" -> {
                 if (in.get(1).getAsInt() == teleport) waiting = false;
             }
@@ -258,7 +277,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 send(new ServerboundAttackPacket(in.get(1).getAsInt()));
                 send(ServerboundPunchPacket.INSTANCE);
             }
-            case "interact" -> send(new ServerboundInteractPacket(in.get(1).getAsInt(), Hand.MAIN_HAND, Vector3d.from(0, 0.5, 0), (flags & 2) != 0));
+            case "interact" -> send(new ServerboundInteractPacket(in.get(1).getAsInt(), Hand.MAIN_HAND, Vector3d.from(0, 0.5, 0), (pressed & 2) != 0));
             case "item" -> send(new ServerboundUseItemPacket(Hand.MAIN_HAND, ++sequence, yaw, pitch));
             case "release" -> send(new ServerboundPlayerActionPacket(PlayerAction.RELEASE_USE_ITEM, Vector3i.ZERO, Direction.DOWN, 0));
             case "drop" -> {
@@ -293,6 +312,19 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             }
         }
         return false;
+    }
+
+    private static boolean moves(JsonArray in) {
+        String kind = in.get(0).getAsString();
+        return kind.equals("move") || kind.equals("ride");
+    }
+
+    private void press(int keys) {
+        int changed = keys ^ pressed;
+        if (changed == 0) return;
+        pressed = keys;
+        send(new ServerboundPlayerInputPacket((keys & 16) != 0, (keys & 32) != 0, (keys & 64) != 0, (keys & 128) != 0, (keys & 8) != 0, (keys & 2) != 0, (keys & 4) != 0));
+        if ((changed & 4) != 0) send(new ServerboundPlayerCommandPacket(entityId, (keys & 4) != 0 ? PlayerState.START_SPRINTING : PlayerState.STOP_SPRINTING));
     }
 
     private void stopDigging() {
@@ -429,16 +461,38 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         }
     }
 
-    /** Minecraft wouldn't accept their movements while they sit on something, so they get off again. */
-    private void riding(int what) {
-        send(new ServerboundPlayerInputPacket(false, false, false, false, false, true, false));
-        if (plugin.isEnabled()) Bukkit.getGlobalRegionScheduler().runDelayed(plugin, t -> { // it looks once a tick
-            synchronized (inputs) {
-                flags &= ~2;
-                send(new ServerboundPlayerInputPacket(false, false, false, false, false, false, (flags & 4) != 0));
-            }
-        }, 3);
-        windows.say("Riding doesn't work from Roblox yet.");
+    private boolean steers(Creatures.Mount on) {
+        return on.by() != null && (on.needs() == null || windows.holds(on.needs(), held));
+    }
+
+    /** Tells the game what they sit on, if that or anything about it changed. */
+    private synchronized void riding() {
+        Creatures.Mount on = creatures.mount;
+        JsonObject e = on == null ? new JsonObject() : on.tell().deepCopy();
+        if (on != null && steers(on)) e.addProperty("by", on.by());
+        String now = e.toString();
+        if (now.equals(rides)) return;
+        rides = now;
+        if (on != null) e.add("at", at(on.at()));
+        host.tell(id, "ride", e, true);
+    }
+
+    private static JsonArray at(Host.Spot s) {
+        JsonArray a = new JsonArray();
+        for (double v : new double[]{s.x(), s.y(), s.z(), s.yaw(), s.pitch()}) a.add(v);
+        return a;
+    }
+
+    /** The server wants what they steer to be here. As with a teleport, nothing counts until the game knows. */
+    private void corrected(Host.Spot to) {
+        JsonObject e = new JsonObject();
+        synchronized (inputs) {
+            waiting = true;
+            inputs.removeIf(MinecraftSession::moves);
+            e.addProperty("id", ++teleport);
+        }
+        e.add("at", at(to));
+        host.tell(id, "vehicle", e, true);
     }
 
     // ---- what's said ----
@@ -558,6 +612,9 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         loaded = false;
         world = info.getWorldName().asString();
         creatures.entered(world, entityId);
+        synchronized (this) {
+            rides = "{}"; // the game forgets it too
+        }
         World w = Bukkit.getWorld(NamespacedKey.fromString(world));
         minSection = w.getMinHeight() >> 4;
         sectionCount = (w.getMaxHeight() >> 4) - minSection;
@@ -567,7 +624,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             digging = null;
             waiting = true;
             inWorld = true;
-            flags = 0;
+            pressed = 0;
         }
         JsonObject e = new JsonObject();
         e.addProperty("w", world);
@@ -602,7 +659,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             pitch = p.getXRot() + (rel.contains(PositionElement.X_ROT) ? pitch : 0);
             waiting = true;
             teleport++;
-            inputs.removeIf(i -> i.get(0).getAsString().equals("move")); // they were made before this
+            inputs.removeIf(MinecraftSession::moves); // they were made before this
             // The answer carries the position, so no move goes with it. It also has to wait for a server tick:
             // Paper compares it with where the player was when the tick began, and an instant answer looks like
             // a jump, which teleports them again, and so on (Geyser waits for the same reason).

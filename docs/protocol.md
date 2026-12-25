@@ -27,10 +27,13 @@
 | Input | |
 | --- | --- |
 | `["move",x,y,z,yaw,pitch,flags]` | One per 1/20 s. Minecraft degrees. Flags: 1 on ground, 2 sneak, 4 sprint, 8 against a wall |
+| `["ride",x,y,z,facing,yaw,pitch,flags]` | Instead of `move` while on something. Where it is and faces, and where the player looks. Flags: 1 it's on the ground, 256 the player steers it, and what they press: 2 sneak (gets off), 4 sprint, 8 jump, 16 forward, 32 back, 64 left, 128 right. If they don't steer, x, y, z are the player's own |
+| `["leap",power]` | Let go of the jump button on a horse, camel or nautilus, 0 to 100 |
+| `["inside"]` | Open the bags of what they ride |
 | `["use",x,y,z,face,cx,cy,cz]` | Right-click a block; `cx,cy,cz` (0 to 1) is where on it |
 | `["dig",x,y,z,face]`, `["undig"]` | Start and stop breaking. The plugin finishes it when the time is up |
 | `["slot",n]` | Hotbar slot, 0 to 8 |
-| `["teleported",id]` | Confirms a `teleport`. Moves before it are ignored |
+| `["teleported",id]` | Confirms a `teleport` or `vehicle`. Moves before it are ignored |
 | `["respawn"]` | |
 | `["hit",entity]`, `["interact",entity]` | Left- and right-click an entity |
 | `["item"]`, `["release"]` | Use what's in hand (eat, draw a bow), and let go |
@@ -73,17 +76,19 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
 | `spawn` `w,e,k,n?,u?,wide,tall,at` | Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch; the yaw is its head's, if it has one. `u`: the Roblox user, if it's one |
-| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims or glides 4 sits, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
+| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims or glides 4 sits, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
 | `act` `e,a` | It swung its arm (1), got hurt (2) or died (3) |
 | `sound` `w,n,at,v,r` | Minecraft's name for a sound, where, how loud, how high |
 | `move` `e,at` and `despawn` `e` | |
 | `world` `p,w,e,mode` | Which world the player is in, their own entity id, game mode. Forget everything from before |
 | `teleport` `p,id,at` | Put the player here, then confirm |
+| `ride` `p,e,k,seat,wide,tall,at,by?,...` | The player sits on entity `e`, or without `e` on nothing any more. `seat`: their feet from its, when it faces +z. `by`: how they steer it (`boat`, `horse`, `camel`, `pig`, `strider`, `nautilus`, `ghast`); without it, it goes by itself. For animals also `speed`, `jump` and `step`, `boost` `[how often spurred on,ticks]`, `sits` (a camel lying down), `cold` (a strider out of lava). `bag`: it has a window of its own. `at` counts when they start steering |
+| `vehicle` `p,id,at` | The server put what they steer here. Confirm it like a `teleport` |
 | `time` `p,time` | Time of day, 0 to 23999. Keep your own clock going from there |
 | `push` `p,v,more?` | New velocity, blocks per 1/20 s. `more`: on top of what they have |
 | `health` `p,health,food` | |
 | `items` `p,w,set,all?` | What's in the slots that changed: `[slot,name,count,block,held,more?]`, or `[slot]` for empty. `w` is the window that was open. `block` is 0 if it isn't one, `held` is 1 if it's used by holding the button. `more`: `n` own name, `l` lines under it, `e` enchantments, `d` % it has left, `m` how many stack if not 64. `all`: forget everything from before |
-| `window` `p,id,kind,size,title?,menu?` | Opens; only `id` 0 means it closed. `title` is only sent if it isn't Minecraft's own. `menu`: made by a plugin, so its items are buttons |
+| `window` `p,id,kind,size,title?,menu?` | Opens; only `id` 0 means it closed. `title` is only sent if it isn't Minecraft's own. `mount`: what an animal wears (saddle, armour), then its bags. `menu`: made by a plugin, so its items are buttons |
 | `progress` `p,id,values` | Ten numbers of the open window, such as a furnace's fire and cooking time. A beacon's: its levels, then the two powers as in the input |
 | `choices` `p,id,kind,list` | What to pick from. `merchant`: `[[price],[second price] or [],[result],sold out]`. `stonecutter`: items. `loom`: names of patterns. `enchantment`: `[level it needs,one it will be,how strong]` three times |
 | `book` `p,id,page,of,text,title?,by?` | A page to read, on a lectern or (`id` 0) in the hand. Without `of` there's nothing in it |

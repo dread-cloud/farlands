@@ -82,6 +82,7 @@ final class Windows {
     private String title;
     private int before; // the window that was open last, and its size: news about what we carry may still come through it
     private int beforeCount;
+    private boolean mount; // what an animal they ride wears and carries
     private boolean menu; // made by a plugin: its items are buttons
     private volatile boolean nextIsMenu;
     private int ownState;
@@ -332,6 +333,13 @@ final class Windows {
             case ClientboundContainerSetDataPacket p -> {
                 if (p.getContainerId() == window && window != 0) progressChanged |= !Objects.equals(progress.put(p.getRawProperty(), p.getValue()), p.getValue());
             }
+            case ClientboundMountScreenOpenPacket p -> {
+                closed();
+                window = p.getContainerId();
+                kind = ContainerType.GENERIC_9X1; // Minecraft has no name for it
+                mount = true;
+                windowChanged = true;
+            }
             case ClientboundOpenScreenPacket p -> {
                 closed();
                 window = p.getContainerId();
@@ -398,6 +406,7 @@ final class Windows {
         beforeCount = theirs == null ? 0 : theirs.length;
         window = 0;
         kind = null;
+        mount = false;
         theirs = null;
         progress.clear();
         trades = List.of();
@@ -416,6 +425,12 @@ final class Windows {
         ItemStack[] to = n < Slots.THEIRS ? mine : container == 0 ? own : theirs;
         to[n < Slots.THEIRS ? n : n - Slots.THEIRS] = some(item);
         changed = true;
+    }
+
+    /** Whether they have one in either hand. */
+    synchronized boolean holds(String item, int slot) {
+        ItemStack main = mine[slot], other = mine[40];
+        return main != null && blocks.item(main.getId()).equals(item) || other != null && blocks.item(other.getId()).equals(item);
     }
 
     private static ItemStack some(ItemStack i) {
@@ -439,7 +454,7 @@ final class Windows {
             JsonObject e = new JsonObject();
             e.addProperty("id", window);
             if (window != 0) {
-                e.addProperty("kind", kind.name().toLowerCase(Locale.ROOT));
+                e.addProperty("kind", mount ? "mount" : kind.name().toLowerCase(Locale.ROOT));
                 e.addProperty("size", theirs.length);
                 if (title != null) e.addProperty("title", title);
                 if (menu) e.addProperty("menu", true);

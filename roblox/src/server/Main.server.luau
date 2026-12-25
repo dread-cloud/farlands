@@ -197,7 +197,7 @@ remote.OnServerEvent:Connect(function(player: Player, message: any)
 			task.spawn(rename, m, input)
 		elseif input then
 			table.insert(m.inputs, input)
-			if input[1] == "move" then replicator:moved(id, input[2], input[3], input[4]) end
+			if input[1] == "move" or input[1] == "ride" then replicator:moved(id, input[2], input[3], input[4]) end
 		end
 	end
 end)

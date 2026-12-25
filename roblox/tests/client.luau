@@ -1027,6 +1027,10 @@ if bodies then
 			where[i] = { l[1], at[1], at[3] }
 			tell({ "spawn", { e = 2000 + i, k = l[1], at = at, wide = 1, tall = 1 } }, { "look", { e = 2000 + i, l = l[2] } })
 		end
+		for i, on in { { 14, 0.269 }, { 17, 0.844 }, { 27, -0.4125 }, { 28, -0.4125 } } do -- riders
+			tell({ "spawn", { e = 2100 + i, k = "player", at = where[on[1]] and { where[on[1]][2], 1, where[on[1]][3], 180, 0 }, wide = 0.6, tall = 1.8 } },
+				{ "look", { e = 2100 + i, l = { k = { "steve", "wide" }, p = 4, o = { 2000 + on[1], 0, on[2], 0 } } } })
+		end
 		frames(900)
 		local out, used = { parts = {}, meshes = {}, pictures = {}, where = where }, {}
 		for _, m in folder:GetChildren() do
@@ -1274,6 +1278,101 @@ check("an anvil gives names", sentNow("name") == "name 16 Biter")
 shoot("anvil")
 tell({ "window", { id = 0 } })
 frames(6)
+
+-- Riding
+tell({ "able", { creative = false, may = false, flying = false, speed = 0.05 } }, { "teleport", { id = 7, at = { 24, 1, 20, 0, 0 } } })
+frames(30)
+tell({ "spawn", { e = 80, k = "horse", wide = 1.4, tall = 1.6, at = { 24, 1, 20, 0, 0 } } }, { "spawn", { e = 81, k = "zombie", wide = 0.6, tall = 1.95, at = { 0, 1, 0, 0, 0 } } })
+local HORSE: any = { e = 80, k = "horse", by = "horse", seat = { 0, 0.844, 0 }, wide = 1.4, tall = 1.6, speed = 0.225, jump = 0.7, step = 1, bag = 1, at = { 24, 1, 20, 0, 0 } }
+camera.CFrame = roblox.CFrame.Angles(0, math.rad(180), 0) -- towards +z
+tell({ "ride", HORSE })
+frames(6)
+took("move")
+sent = {}
+stick = Vector3.new(0, 0, -1)
+frames(60)
+check("steers a horse instead of walking", took("move") == nil and (sent[#sent] or {})[1] == "ride")
+local rides = took("ride") or {}
+check("which runs ahead", rides[4] > 24 and rides[8] == 1 + 16 + 256, `{rides[4]} {rides[8]}`)
+check("tells how to get off", text("Shift to get off"))
+local horse: any = nil
+for _, m in folder:GetChildren() do
+	if m:IsA("Model") and m.PrimaryPart and math.abs(m.PrimaryPart.CFrame.Position.Y - thing(0, 1, 0).PrimaryPart.CFrame.Position.Y) < 0.01 then
+		local far = (camera.CFrame.Position - m.PrimaryPart.CFrame.Position)
+		if math.abs(far.X) < 0.05 and math.abs(far.Z) < 0.05 then
+			horse = m
+			check("sits on it, exactly", math.abs(far.Y - (0.844 + 1.62) * STUDS) < 0.05, far.Y / STUDS)
+		end
+	end
+end
+check("the horse is right under them", horse ~= nil)
+if bodies then check("and faces the same way", math.abs(horse.PrimaryPart.CFrame.LookVector:Dot(camera.CFrame.LookVector)) > 0.99) end
+stick = Vector3.zero
+press(Enum.UserInputType.MouseButton1, true)
+frames(6)
+press(Enum.UserInputType.MouseButton1, false)
+check("doesn't hit its own horse", took("hit") == nil)
+frames(20)
+down[tostring(Enum.KeyCode.Space)] = true
+frames(40)
+local bar = false
+for _, d in hud:GetDescendants() do if d:IsA("Frame") and d.Visible and d.Size.Y.Scale == 1 and d.Size.X.Scale > 0.7 and d.Size.X.Scale < 1 then bar = true end end
+check("holding Space gathers strength", bar and took("leap") == nil)
+down = {}
+took("ride")
+frames(12)
+rides = took("leap") or {}
+check("letting go leaps", (rides[2] or 0) >= 80, rides[2])
+check("up it goes", (took("ride") or {})[3] > 1.5)
+frames(80)
+sent = {}
+key(Enum.KeyCode.E)
+frames(6)
+check("E looks in its bags", took("inside") ~= nil and not windowNow().Enabled)
+tell({ "window", { id = 17, kind = "mount", size = 17 } }, { "items", { w = 17, set = { { 100, "saddle", 1, 0, 0 } } } })
+frames(20)
+check("with what it wears", text("Saddle") and text("Armour"))
+shoot("mount")
+tell({ "window", { id = 0 } })
+frames(6)
+tell({ "vehicle", { id = 8, at = { 24, 1, 20, 0, 0 } } })
+frames(6)
+rides = took("ride") or {}
+check("goes where the server wants it", (took("teleported") or {})[2] == 8 and math.abs(rides[4] - 20) < 0.01, rides[4])
+local lead: any = table.clone(HORSE)
+lead.by = nil
+tell({ "ride", lead }, { "move", { 80, { 24, 1, 26, 0, 0 } } })
+frames(90)
+rides = took("ride") or {}
+check("without a saddle it goes where it wants", math.abs(rides[4] - 26) < 0.05 and rides[8] == 0, `{rides[4]} {rides[8]}`)
+-- Someone else on its back
+tell({ "look", { e = 81, l = { p = 4, o = { 80, 0, 0.7, -0.5 } } } })
+frames(3)
+check("others sit on it too", thing(24, 1.7, 25.5) ~= nil)
+down[tostring(Enum.KeyCode.LeftShift)] = true
+frames(6)
+check("Shift asks to get off", (took("ride") or {})[8] == 2)
+down = {}
+tell({ "ride", {} }, { "teleport", { id = 9, at = { 25, 1, 26, 0, 0 } } }, { "look", { e = 81, l = {} } }, { "move", { 81, { 22, 1, 26, 0, 0 } } })
+frames(60)
+check("and then they walk again", (took("move") or {})[2] == 25 and took("ride") == nil)
+check("the other one too", thing(22, 1, 26) ~= nil)
+local BOAT: any = { e = 82, k = "oak_boat", by = "boat", seat = { 0, -0.4125, 0 }, wide = 1.375, tall = 0.5625, at = { 24, 1, 26, 0, 0 } }
+tell({ "spawn", { e = 82, k = "oak_boat", wide = 1.375, tall = 0.5625, at = { 24, 1, 26, 0, 0 } } }, { "ride", BOAT })
+camera.CFrame = roblox.CFrame.Angles(0, math.rad(180), 0)
+stick = Vector3.new(1, 0, 0)
+frames(40)
+stick = Vector3.zero
+frames(240)
+rides = took("ride") or {}
+check("a boat turns, and their view with it", rides[5] > 5 and math.abs(rides[5] - rides[6]) < 3, `{rides[5]} {rides[6]}`)
+camera.CFrame = roblox.CFrame.Angles(0, 0, 0)
+frames(6)
+rides = took("ride") or {}
+check("they can't look straight back in a boat", math.abs(math.abs((rides[6] - rides[5] + 180) % 360 - 180) - 105) < 1, `{rides[5]} {rides[6]}`)
+tell({ "ride", {} }, { "despawn", 80 }, { "despawn", 81 }, { "despawn", 82 }, { "teleport", { id = 10, at = { 24, 1, 20, 0, 0 } } })
+frames(10)
+all("teleported")
 
 -- Bad moments
 key(Enum.KeyCode.E)

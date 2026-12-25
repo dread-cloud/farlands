@@ -39,8 +39,10 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final Map<String, float[]> sizes = new HashMap<>();
     private final Map<String, Integer> babies = new HashMap<>();
     private final Set<String> alive = new java.util.HashSet<>();
+    private final Map<String, float[][]> seats = new HashMap<>();
+    private final Map<String, float[]> sits = new HashMap<>();
     final Kinds kinds = new Kinds();
-    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock; // see data()
+    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill; // see data()
     private static final Pattern NOT_STOCK = Pattern.compile("air|.*command_block.*|structure_(block|void)|jigsaw|barrier|light|debug_stick|test_.*|knowledge_book|spawner|trial_spawner|vault|petrified_oak_slab");
 
     ServerBlocks() throws ReflectiveOperationException {
@@ -118,8 +120,20 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         Method width = entity.getMethod("getWidth");
         Method height = entity.getMethod("getHeight");
         Object entityNames = registries.getField("ENTITY_TYPE").get(null);
+        Method dimensions = entity.getMethod("getDimensions");
+        Method attachments = Class.forName("net.minecraft.world.entity.EntityDimensions").getMethod("attachments");
+        Class<?> attachment = Class.forName("net.minecraft.world.entity.EntityAttachment");
+        Method point = Class.forName("net.minecraft.world.entity.EntityAttachments").getMethod("getNullable", attachment, int.class, float.class);
+        Object seat = attachment.getField("PASSENGER").get(null), base = attachment.getField("VEHICLE").get(null);
         for (Object type : (Iterable<?>) entityNames) {
-            sizes.put(path(key.invoke(entityNames, type)), new float[]{(float) width.invoke(type), (float) height.invoke(type)});
+            String name = path(key.invoke(entityNames, type));
+            sizes.put(name, new float[]{(float) width.invoke(type), (float) height.invoke(type)});
+            Object points = attachments.invoke(dimensions.invoke(type));
+            List<float[]> all = new ArrayList<>();
+            for (Object p; (p = point.invoke(points, seat, all.size(), 0f)) != null; ) all.add(vector(p));
+            seats.put(name, all.toArray(float[][]::new));
+            Object own = point.invoke(points, base, 0, 0f);
+            sits.put(name, own == null ? new float[3] : vector(own));
         }
 
         String mobs = "net.minecraft.world.entity.";
@@ -131,6 +145,11 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         cubeSize = data(mobs + "monster.cubemob.AbstractCubeMob", "ID_SIZE");
         wool = data(mobs + "animal.sheep.Sheep", "DATA_WOOL_ID");
         shownBlock = data(mobs + "Display$BlockDisplay", "DATA_BLOCK_STATE_ID");
+        pigBoost = data(mobs + "animal.pig.Pig", "DATA_BOOST_TIME");
+        striderBoost = data(mobs + "monster.Strider", "DATA_BOOST_TIME");
+        striderCold = data(mobs + "monster.Strider", "DATA_SUFFOCATING");
+        camelPose = data(mobs + "animal.camel.Camel", "LAST_POSE_CHANGE_TICK");
+        ghastStill = data(mobs + "animal.happyghast.HappyGhast", "STAYS_STILL");
         int young = data(mobs + "AgeableMob", "DATA_BABY_ID"), zombie = data(mobs + "monster.zombie.Zombie", "DATA_BABY_ID"),
                 piglin = data(mobs + "monster.piglin.Piglin", "DATA_BABY_ID"), zoglin = data(mobs + "monster.Zoglin", "DATA_BABY_ID");
         for (EntityType type : EntityType.values()) {
@@ -147,6 +166,28 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         f.setAccessible(true);
         Object accessor = f.get(null);
         return (int) accessor.getClass().getMethod("id").invoke(accessor);
+    }
+
+    private static float[] vector(Object v) throws ReflectiveOperationException {
+        Class<?> c = v.getClass();
+        return new float[]{(float) c.getField("x").getDouble(v), (float) c.getField("y").getDouble(v), (float) c.getField("z").getDouble(v)};
+    }
+
+    /** Where riders sit on one of these, first rider first, from its feet and facing +z. */
+    float[][] seats(String type) {
+        return seats.getOrDefault(type, new float[][]{{0, size(type)[1], 0}});
+    }
+
+    /** Which point of one of these ends up on a seat, from its own feet. */
+    float[] sits(String type) {
+        return sits.getOrDefault(type, new float[3]);
+    }
+
+    /** What one of its attributes usually is. */
+    static double usual(String type, org.bukkit.attribute.Attribute attribute) {
+        EntityType t = org.bukkit.Registry.ENTITY_TYPE.get(org.bukkit.NamespacedKey.minecraft(type));
+        var found = t == null || !t.hasDefaultAttributes() ? null : t.getDefaultAttributes().getAttribute(attribute);
+        return found == null ? 0 : found.getBaseValue();
     }
 
     /** Whether it has a head, which Minecraft turns separately. */
