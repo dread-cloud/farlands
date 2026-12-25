@@ -1,7 +1,9 @@
 package dev.farlands.plugin;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.farlands.bridge.Host;
 import dev.farlands.bridge.PlayerLink;
 import dev.farlands.bridge.RobloxIdentity;
@@ -10,6 +12,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,6 +29,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.cloudburstmc.math.vector.Vector3d;
 import org.cloudburstmc.math.vector.Vector3i;
+import org.cloudburstmc.nbt.NbtMap;
 import org.geysermc.mcprotocollib.auth.GameProfile;
 import org.geysermc.mcprotocollib.network.Session;
 import org.geysermc.mcprotocollib.network.event.session.DisconnectedEvent;
@@ -48,7 +52,11 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerSpawnIn
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerState;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PositionElement;
 import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockChangeEntry;
+import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockEntityInfo;
+import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockEntityType;
 import org.geysermc.mcprotocollib.protocol.data.game.level.event.BreakBlockEventData;
+import org.geysermc.mcprotocollib.protocol.data.game.level.map.MapData;
+import org.geysermc.mcprotocollib.protocol.data.game.level.map.MapIcon;
 import org.geysermc.mcprotocollib.protocol.data.game.level.event.LevelEventType;
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ChatVisibility;
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ParticleStatus;
@@ -304,7 +312,12 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 send(ServerboundPunchPacket.INSTANCE);
             }
             case "interact" -> send(new ServerboundInteractPacket(in.get(1).getAsInt(), Hand.MAIN_HAND, Vector3d.from(0, 0.5, 0), (pressed & 2) != 0));
-            case "item" -> send(new ServerboundUseItemPacket(Hand.MAIN_HAND, ++sequence, yaw, pitch));
+            case "item" -> {
+                send(new ServerboundUseItemPacket(Hand.MAIN_HAND, ++sequence, yaw, pitch));
+                windows.draft(held);
+            }
+            case "book" -> windows.write(in, held);
+            case "sign" -> sign(in);
             case "release" -> send(new ServerboundPlayerActionPacket(PlayerAction.RELEASE_USE_ITEM, Vector3i.ZERO, Direction.DOWN, 0));
             case "drop" -> {
                 boolean all = in.get(1).getAsInt() == 1;
@@ -343,6 +356,77 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             }
         }
         return false;
+    }
+
+    private static boolean about(BlockEntityType type) {
+        return type == BlockEntityType.SIGN || type == BlockEntityType.HANGING_SIGN;
+    }
+
+    private static String says(Host.Place at, NbtMap nbt) {
+        JsonArray a = new JsonArray();
+        a.add(at.x());
+        a.add(at.y());
+        a.add(at.z());
+        a.add(Styled.side(nbt, "front_text"));
+        a.add(Styled.side(nbt, "back_text"));
+        return a.get(3).isJsonPrimitive() && a.get(4).isJsonPrimitive() ? null : a.toString();
+    }
+
+    /** The server lets them write on a sign. */
+    private void write(ClientboundOpenSignEditorPacket p) {
+        Host.Place at = new Host.Place(p.getPosition().getX(), p.getPosition().getY(), p.getPosition().getZ());
+        JsonObject e = new JsonObject();
+        JsonArray where = new JsonArray();
+        where.add(at.x());
+        where.add(at.y());
+        where.add(at.z());
+        where.add(p.isFrontText() ? 1 : 0);
+        e.add("at", where);
+        e.addProperty("text", String.join("\n", lines(at, p.isFrontText())));
+        host.tell(id, "write", e, true);
+    }
+
+    private String[] lines(Host.Place at, boolean front) {
+        String[] lines = {"", "", "", ""};
+        String known = host.sign(world, at);
+        JsonElement side = known == null ? null : JsonParser.parseString(known).getAsJsonArray().get(front ? 3 : 4);
+        if (side == null || !side.isJsonObject()) return lines;
+        String[] now = side.getAsJsonObject().get("x").getAsString().split("\n", -1);
+        System.arraycopy(now, 0, lines, 0, Math.min(4, now.length));
+        return lines;
+    }
+
+    private void sign(JsonArray in) {
+        Vector3i at = block(in);
+        boolean front = in.get(4).getAsInt() == 1;
+        String[] lines = lines(new Host.Place(at.getX(), at.getY(), at.getZ()), front);
+        for (int i = 0; i < 4; i++) if (in.get(5 + i).getAsJsonPrimitive().isString()) lines[i] = in.get(5 + i).getAsString();
+        send(new ServerboundSignUpdatePacket(at, List.of(lines), front));
+    }
+
+    private void map(ClientboundMapItemDataPacket p) {
+        MapData d = p.getData();
+        JsonArray icons = null;
+        if (p.getIcons() != null) {
+            icons = new JsonArray();
+            for (MapIcon i : p.getIcons()) {
+                if (icons.size() == 60) break;
+                JsonArray one = new JsonArray();
+                one.add(i.getIconType().name().toLowerCase(Locale.ROOT));
+                one.add(i.getCenterX());
+                one.add(i.getCenterZ());
+                one.add(i.getIconRotation());
+                String name = text(i.getDisplayName());
+                if (!name.isEmpty()) one.add(name);
+                icons.add(one);
+            }
+        }
+        host.once("paints", () -> {
+            JsonObject e = new JsonObject();
+            e.add("c", plugin.blocks().paints);
+            return List.of(e);
+        });
+        host.map(id, p.getMapId(), d == null ? 0 : d.getX(), d == null ? 0 : d.getY(), d == null ? 0 : d.getColumns(), d == null ? null : d.getData(), icons);
     }
 
     private static boolean moves(JsonArray in) {
@@ -471,6 +555,13 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 host.tell(id, "xp", e, true);
             }
 
+            case ClientboundBlockEntityDataPacket p -> {
+                if (!about(p.getType())) return;
+                Host.Place at = new Host.Place(p.getPosition().getX(), p.getPosition().getY(), p.getPosition().getZ());
+                host.sign(world, at, says(at, p.getNbt()));
+            }
+            case ClientboundOpenSignEditorPacket p -> write(p);
+            case ClientboundMapItemDataPacket p -> map(p);
             case ClientboundOpenBookPacket p -> windows.read(p.getHand() == Hand.OFF_HAND, held);
             case ClientboundSystemChatPacket p -> {
                 if (p.isOverlay()) bar(p.getContent());
@@ -681,6 +772,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private void enter(PlayerSpawnInfo info) {
         host.forget(id);
         effects.clear();
+        attributes.clear();
         paced = true;
         plugin.chat().introduce(host);
         windows.entered();
@@ -784,7 +876,14 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             for (int sy = 0; sy < 16; sy++) for (int sz = 0; sz < 16; sz++) for (int sx = 0; sx < 16; sx++) states[at++] = section.getBlock(sx, sy, sz);
             sections[i] = states;
         }
-        host.chunk(id, new Host.ChunkKey(world, p.getX(), p.getZ()), minSection, sections);
+        Map<Host.Place, String> signs = new HashMap<>();
+        for (BlockEntityInfo b : p.getBlockEntities()) {
+            if (!about(b.getType())) continue;
+            Host.Place at = new Host.Place((p.getX() << 4) + (b.getX() & 15), b.getY(), (p.getZ() << 4) + (b.getZ() & 15));
+            String says = says(at, b.getNbt());
+            if (says != null) signs.put(at, says);
+        }
+        host.chunk(id, new Host.ChunkKey(world, p.getX(), p.getZ()), minSection, sections, signs);
     }
 
     private void change(BlockChangeEntry c) {

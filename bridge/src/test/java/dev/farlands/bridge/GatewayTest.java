@@ -165,7 +165,7 @@ class GatewayTest {
         int[][] sections = {null, new int[4096]};
         sections[1][0] = 7;
         assertFalse(host.shares("1", key));
-        host.chunk("1", key, 0, sections);
+        host.chunk("1", key, 0, sections, java.util.Map.of());
         assertTrue(host.shares("2", key));
         assertFalse(host.shares("2", key), "sent again to someone who has it: must be read");
         String first = sync(2, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");

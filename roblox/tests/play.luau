@@ -7,6 +7,7 @@ local task = require("@lune/task")
 local Aim = require("../src/shared/Aim")
 local Bag = require("../src/shared/Bag")
 local Bridge = require("../src/shared/Bridge")
+local Inflate = require("../src/shared/Inflate")
 local Inputs = require("../src/shared/Inputs")
 local Physics = require("../src/shared/Physics")
 local Recipes = require("../src/shared/Recipes")
@@ -16,7 +17,7 @@ local World = require("../src/shared/World")
 
 local url, secret = process.args[1], process.args[2]
 local first, count, seconds = tonumber(process.args[3] or 700000001) :: number, tonumber(process.args[4] or 1) :: number, tonumber(process.args[5] or 0) :: number
-local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move
+local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move. 7: signs, books, maps and frames
 local SERVER = `lune-test-{os.time()}-{math.random(1e6, 9e6)}`
 local bytesIn, requests, slowest = 0, 0, 0
 
@@ -58,6 +59,7 @@ local replicator = Replicator.new(function(id, kind, payload)
 	elseif kind == "chunk" then
 		c.world:addChunk(payload.x, payload.z, payload.s, payload.low, payload.floor)
 		for _, b in payload.changes do c.world:set(b[1], b[2], b[3], b[4]) end
+		for _, s in payload.signs do c.signs[`{s[1]} {s[2]} {s[3]}`] = s end
 		c.chunks += 1
 	elseif kind == "deeper" then
 		c.world:addSections(payload.x, payload.z, payload.s, payload.low)
@@ -129,6 +131,15 @@ local replicator = Replicator.new(function(id, kind, payload)
 	elseif kind == "sound" then c.sounds[payload[1]] = payload[2]
 	elseif kind == "push" and c.state then c.state.velocity = { x = payload.v[1], y = payload.v[2], z = payload.v[3] }
 	elseif kind == "spawn" then c.entities[payload.e] = payload
+	elseif kind == "sign" then c.signs[`{payload.s[1]} {payload.s[2]} {payload.s[3]}`] = payload.s
+	elseif kind == "write" then c.write = payload
+	elseif kind == "draft" then c.draft = payload
+	elseif kind == "paints" then c.paints = payload
+	elseif kind == "map" then
+		if payload.d then
+			c.drawn += 1
+			c.map = Inflate(payload.d, payload.at[3] * payload.at[4])
+		else c.icons = payload.c end
 	elseif kind == "despawn" then c.gone[payload] = true
 	elseif kind == "time" then c.time = payload.time
 	elseif kind == "commands" then c.commands = payload.list
@@ -141,7 +152,7 @@ for i = 1, count do
 	clients[id] = {
 		id = id, name = if count == 1 then `RobloxTester{part}` else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
 		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, bag = Bag.new(), recipes = Recipes.new(), windows = 0,
-		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0, glides = 0, refused = 0,
+		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0, glides = 0, refused = 0, signs = {}, drawn = 0,
 	}
 end
 
@@ -361,7 +372,74 @@ elseif count == 1 then
 		task.wait(0.3)
 		assert(me.teleports == put, `the server didn't agree about {what}: {me.teleports - put}`)
 	end
-	if part == 6 then
+	if part == 7 then
+	-- Words, and maps
+	local function sign(x: number, y: number, z: number): any return me.signs[`{x} {y} {z}`] end
+	console("clear " .. mc)
+	console(`setblock {ox + 2} -60 3 oak_sign[rotation=4]\{front_text:\{messages:["Hello",\{text:"red",color:"red",bold:true\},"",""],color:"lime",has_glowing_text:true\}\}`)
+	wait("reads a sign", 5, function() return sign(ox + 2, -60, 3) end)
+	local front = sign(ox + 2, -60, 3)[4]
+	assert(front.x == "Hello\nred\n\n" and front.g and front.c == 0xBFFF00, serde.encode("json", front))
+	assert(serde.encode("json", front.s) == "[6,-1,0,4,16733525,1,1,-1,0]" or front.s[5] == 16733525, serde.encode("json", front.s))
+	console(`give {mc} oak_sign 2`)
+	wait("gets a sign", 4, function() return has(0, "oak_sign") end)
+	bx, by, bz = ox, -61, 3
+	push(me, { "use", bx, by, bz, 1, 0.5, 1, 0.5 })
+	wait("may write on it", 4, function() return me.write end)
+	assert(me.write.at[1] == bx and me.write.at[2] == -60 and me.write.at[4] == 1 and me.write.text == "\n\n\n", serde.encode("json", me.write))
+	push(me, { "sign", bx, -60, bz, 1, "From Roblox", 0, "third", 0 })
+	wait("everyone can read it", 4, function() return sign(bx, -60, bz) and sign(bx, -60, bz)[4].x == "From Roblox\n\nthird\n" end)
+	told("so can Minecraft", function() return `if data block {bx} -60 {bz} \{front_text:\{messages:["From Roblox","","third",""]\}\}` end)
+	me.write = nil
+	push(me, { "slot", 1 })
+	push(me, { "use", bx, -60, bz, 3, 0.5, 0.5, 0.5 })
+	wait("writes on it again", 4, function() return me.write end)
+	assert(me.write.text == "From Roblox\n\nthird\n")
+	push(me, { "sign", bx, -60, bz, 1, 0, "second", 0, 0 })
+	wait("only that line changes", 4, function() return sign(bx, -60, bz)[4].x == "From Roblox\nsecond\nthird\n" end)
+	console(`setblock {bx} -60 {bz} air`)
+	task.wait(0.5)
+	console(`item replace entity {mc} hotbar.1 with writable_book[writable_book_content=\{pages:["old page"]\}]`)
+	wait("gets a book", 4, function() return has(1, "writable_book") end)
+	push(me, { "item" })
+	wait("which opens", 4, function() return me.draft end)
+	assert(me.draft.pages[1] == "old page" and #me.draft.pages == 1)
+	push(me, { "book", 0, 2, 1, "new page\nand a line" })
+	told("the book has both", function() return `if items entity {mc} hotbar.1 writable_book[writable_book_content=\{pages:["old page","new page\\nand a line"]\}]` end)
+	push(me, { "book", "My story", 1 })
+	wait("and is finished", 4, function() return has(1, "written_book") end)
+	push(me, { "item" })
+	wait("to be read", 4, function() return me.book and me.book.title == "My story" and me.book.text == "old page" end)
+	console(`item replace entity {mc} hotbar.1 with map`)
+	wait("has an empty map", 4, function() return has(1, "map") end)
+	push(me, { "item" })
+	wait("fills it", 4, function() return has(1, "filled_map") and me.bag.items[1][5].i end)
+	wait("sees what's on it", 6, function() return me.drawn > 0 and me.paints and me.icons and #me.icons > 0 end)
+	assert(#me.paints == 252, #me.paints)
+	assert(me.icons[1][1] == "player", serde.encode("json", me.icons))
+	local colours = 0
+	wait("which is coloured in", 6, function()
+		colours = 0
+		for i = 0, buffer.len(me.map) - 1 do if buffer.readu8(me.map, i) > 3 then colours += 1 end end
+		return colours > 20
+	end)
+	local id = me.bag.items[1][5].i
+	console(`setblock {ox + 3} -59 6 stone`)
+	console(`summon item_frame {ox + 2} -59 6 \{Facing:4b,Item:\{id:"minecraft:filled_map",count:1,components:\{"minecraft:map_id":{id}\}\},ItemRotation:1b\}`)
+	local hangs: number? = nil
+	wait("a frame with it on the wall", 5, function()
+		for e, s in me.entities do if s.k == "item_frame" and not me.gone[e] and me.looks[e] and me.looks[e].i then hangs = e end end
+		return hangs
+	end)
+	local l, at = me.looks[hangs :: number], me.entities[hangs :: number].at
+	assert(l.i[1] == "filled_map" and l.i[3] == id and l.r == 1, serde.encode("json", l))
+	assert(at[4] % 360 == 90 and math.abs(at[1] - (ox + 2.96875)) < 0.01 and at[2] == -58.5, serde.encode("json", at))
+	go(1.5, -60, 5.5)
+	push(me, { "interact", hangs })
+	wait("which they turn", 4, function() return me.looks[hangs :: number].r == 2 end)
+	console(`kill @e[type=item_frame,distance=..60,x={ox},y=-60,z=6]`)
+	print("WROTE")
+	elseif part == 6 then
 	-- All the ways to move
 	console("clear " .. mc)
 	console(`effect clear {mc}`)
@@ -1006,13 +1084,18 @@ elseif count == 1 then
 	if process.env.FARLANDS_TEST_MENU then
 		console("testmenu JavaWatcher Thanks!")
 		wait("hears a phrase from Minecraft", 4, function() return #me.said >= 1 and me.said[#me.said].from == "JavaWatcher" and me.phrases[me.said[#me.said].k] == "Thanks!" end)
-		local had = #me.said + #me.system
+		local function theirs(): number -- lines about them; others come and go meanwhile
+			local n = #me.said
+			for _, line in me.system do if string.find(line, "JavaWatcher", 1, true) then n += 1 end end
+			return n
+		end
+		local had = theirs()
 		console("testmenu JavaWatcher meet me at the old oak")
 		if me.typed then
 			wait("hears what a Java player types", 4, function() return #me.heard == 1 and me.heard[1].from == "JavaWatcher" and me.heard[1].text == "meet me at the old oak" end)
 		end
 		task.wait(1.5)
-		assert(not hear("old oak") and #me.said + #me.system == had and (me.typed or #me.heard == 0), "a Java player's own words reached Roblox another way")
+		assert(not hear("old oak") and theirs() == had and (me.typed or #me.heard == 0), "a Java player's own words reached Roblox another way")
 	end
 	-- What's typed in Roblox's chat. The Roblox server sends it, so the game's check refuses it too
 	local heard = #me.heard + #me.said + #me.system

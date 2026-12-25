@@ -48,6 +48,8 @@
 | `["pick",window,choice,how]` | One of the open window's `choices`, from 0. How: 0 only choose, 1 take what it makes once, 2 as often as possible. On a lectern: take the book |
 | `["power",window,first,second]` | Start a beacon. 1 speed, 2 haste, 3 resistance, 4 jump boost, 5 strength, 6 regeneration, 0 none |
 | `["name",window,text]` | What the item on the anvil is to be called, 50 letters at most |
+| `["sign",x,y,z,front,l1,l2,l3,l4]` | What they wrote on a sign after `write`: its front (1) or back (0), and four lines, each a text or 0 if it stays as it was |
+| `["book",title,pages,n,text,...]` | What they wrote in the book in hand after `draft`. Its title if it's finished, or 0; how many pages it has; then those that changed, from 0. Only these have line breaks |
 | `["page",window,n]` | Turn to a page of a `book`, from 0 |
 | `["create",slot,item,count]` | Creative only: put this in a slot. The item is a number from `stock`, 0 for nothing |
 | `["copy",x,y,z]` | Creative only: take the block there in hand |
@@ -73,11 +75,15 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | Event | |
 | --- | --- |
 | `states` `s:{id:look}` | What block states look like, once each, before they're first used. `n` name, `c` colour, `o` hides what's behind it, `r` can be built over, `f` fluid, `b` collision, `sl`, `sp`, `j`, `bo` how slippery, slowing, low-jumping and bouncy it is, if it's special, `s` outline if different, `p` properties (`axis=y,...`), `air` |
-| `chunk` `w,x,z,f,s` | World and chunk position; `s` lists the sections that aren't all air. `f` is the section with the lowest ground open to the sky; below it is only caves |
+| `chunk` `w,x,z,f,s,n?` | World and chunk position; `s` lists the sections that aren't all air. `f` is the section with the lowest ground open to the sky; below it is only caves. `n`: its signs, as in `sign` |
+| `sign` `w,s:[x,y,z,front,back]` | What a sign says now. Each side is 0 if it's empty, or `x` its four lines, `c` the colour, `g` the colour around letters that glow, `s` colours within the text (below) |
+| `paints` `c` | The colours of maps, once, for numbers 4 and up |
+| `map` `i,at,d` or `i,c` | Part of map `i` changed: `at` is x, y, width, height, `d` a byte for each point, compressed (raw deflate, base64). Or its markers `c`: `[kind,x,z,turned,name?]` |
+| `chart` `p,i` | This player has been shown map `i` |
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
 | `spawn` `w,e,k,n?,u?,x?,wide,tall,at` | `x`: it pushes others away, 2 only from above. Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch; the yaw is its head's, if it has one. `u`: the Roblox user, if it's one |
-| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims 4 sits 5 glides, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
+| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims 4 sits 5 glides, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `r` how far what's in a frame is turned, 0 to 7, `i` the item it is: `[name,block,map?]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
 | `act` `e,a` | It swung its arm (1), got hurt (2) or died (3) |
 | `sound` `w,n,at,v,r` | Minecraft's name for a sound, where, how loud, how high |
 | `move` `e,at` and `despawn` `e` | |
@@ -93,6 +99,8 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `progress` `p,id,values` | Ten numbers of the open window, such as a furnace's fire and cooking time. A beacon's: its levels, then the two powers as in the input |
 | `choices` `p,id,kind,list` | What to pick from. `merchant`: `[[price],[second price] or [],[result],sold out]`. `stonecutter`: items. `loom`: names of patterns. `enchantment`: `[level it needs,one it will be,how strong]` three times |
 | `book` `p,id,page,of,text,title?,by?` | A page to read, on a lectern or (`id` 0) in the hand. Without `of` there's nothing in it |
+| `write` `p,at:[x,y,z,front],text` | They may write on that sign. `text`: its four lines now |
+| `draft` `p,pages` | They opened a book to write in |
 | `recipes` `r:{id:recipe}` | Once each, before they're first used. `o` what it makes: `[name,count,block]`. `n` what it takes: `[how many,name,or name,...]`. `c` kind, `s` 1 if it fits without a workbench |
 | `known` `p,add,remove,all?` | Recipes the player has learnt and forgotten, by id |
 | `note` `p,text` | Something to tell the player |
@@ -112,6 +120,9 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `dig` `p,ticks` | How long the block takes to break |
 | `left` `p,reason` | |
 
+Colours within a text come next to it, because Roblox's filter has to see the letters by themselves: a flat list of
+how many letters, their colour or -1, and 1 bold + 2 italic + 4 underlined + 8 struck through.
+
 Shapes (`b`, `s`): 1 is a full block, 0 is nothing, otherwise a flat list of boxes, six numbers each, in
 sixteenths of a block.
 
@@ -127,6 +138,7 @@ Roblox compresses them itself.
 | --- | --- |
 | `chunk` `x,z,s,changes,low,floor` | From the surface up: section `low` and higher. `changes` happened since |
 | `deeper` `x,z,s,changes,low` | More of a chunk they have, now down to `low`, because they went down |
+| `wrote` `ok` | Whether what they wrote on a sign or in a book passed Roblox's filter |
 | `word` `[number,text]` | A text that has passed Roblox's text filter |
 
 `stock` only goes to creative players. `sound` goes to those near enough to hear it, as `[name,at,v,r]`, and `act`

@@ -17,6 +17,7 @@ local Replicator = require("../src/shared/Replicator")
 local Ride = require("../src/shared/Ride")
 local Touch = require("../src/shared/Touch")
 local Words = require("../src/shared/Words")
+local Spans = require("../src/shared/Spans")
 local World = require("../src/shared/World")
 
 local serde = require("@lune/serde")
@@ -313,6 +314,21 @@ do
 		local a, b = step(at(-5, 1, 1.5), { forward = 1, sneak = true }, 20), step(at(-5, 1, 1.5), { forward = 1, left = 1, sneak = true }, 20)
 		return math.sqrt((b.position.x + 5) ^ 2 + (b.position.z - 1.5) ^ 2) > (a.position.z - 1.5) * 1.3
 	end)())
+end
+
+-- Colours in text, and how long texts are remembered
+check("text without colours", Spans.rich("a < b & c") == "a &lt; b &amp; c")
+check("with them", Spans.rich("Hé red", { 3, -1, 0, 3, 0xFF0000, 3 }) == 'Hé <i><b><font color="#FF0000">red</font></b></i>', Spans.rich("Hé red", { 3, -1, 0, 3, 0xFF0000, 3 }))
+do
+	local l = Spans.lines("one\ntwo\n", { 5, 0xFF, 0, 3, -1, 0 })
+	check("over lines", #l == 3 and l[1] == '<font color="#0000FF">one</font>' and l[2] == '<font color="#0000FF">t</font>wo' and l[3] == "", table.concat(l, "|"))
+	check("plain when the filter changed it", Spans.rich("###", { 4, 0xFF, 0 }) == "###")
+	local store = Words.new(function(t: string): string? return t end, function() end, function(f) f() end)
+	local sign = store:id("a sign")
+	local both = store:id("a word", true)
+	check("known by the same number", store:id("a word") == both)
+	for i = 1, Words.BRIEF * 2 do store:id("count " .. i, true) end
+	check("lines that come and go don't push out signs", store.texts[sign] == "a sign" and store.texts[both] == "a word" and #store.brief <= Words.BRIEF and store.texts[store:id("count 1", true)] == "count 1")
 end
 
 -- Mesher: every visible block covered once, nothing else

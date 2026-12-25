@@ -103,21 +103,30 @@ local function reads(m: Member): boolean
 	return m.chats
 end
 
--- What to call an item in an anvil
-local function rename(m: Member, input: { any })
-	local now, text = os.clock(), input[3]
-	if string.find(text, "%S") then
-		if now - m.named < Talk.RENAME then
-			note(m.player, `You can name something again in {math.ceil(Talk.RENAME - (now - m.named))} seconds.`)
-			return
-		end
-		m.named = now
+-- What to call an item in an anvil, and what they wrote on a sign or in a book. Others get to read it all.
+local function writes(m: Member, input: { any })
+	local texts = {}
+	for i = 2, #input do
+		if type(input[i]) == "string" and string.find(input[i], "%S") then table.insert(texts, input[i]) end
+	end
+	local function answer(ok: boolean, why: string?)
+		if why then note(m.player, why) end
+		if input[1] ~= "name" then table.insert(m.out, { "wrote", ok }) end -- so that what they typed isn't lost if it isn't
+		if ok then table.insert(m.inputs, input) end
+	end
+	if #texts == 0 then return answer(true) end
+	local now = os.clock()
+	if now - m.named < Talk.RENAME then return answer(false, `Roblox lets you write something others can read again in {math.ceil(Talk.RENAME - (now - m.named))} seconds.`) end
+	local before = m.named
+	m.named = now
+	if input[1] == "sign" then texts = { table.concat(texts, "\n") } end -- a line at a time would miss what they say together
+	for _, text in texts do
 		if not Talk.fine(m.player, text) then
-			note(m.player, "Roblox doesn't allow that name.")
-			return
+			m.named = math.max(before, now - Talk.RENAME + 3) -- they may try again soon
+			return answer(false, "Roblox doesn't allow that text.")
 		end
 	end
-	table.insert(m.inputs, input)
+	answer(true)
 end
 
 local replicator = Replicator.new(function(id, kind, payload)
@@ -193,8 +202,8 @@ remote.OnServerEvent:Connect(function(player: Player, message: any)
 		if m.allowance < 1 then break end
 		m.allowance -= 1
 		local input = Inputs.check(raw)
-		if input and input[1] == "name" then
-			task.spawn(rename, m, input)
+		if input and (input[1] == "name" or input[1] == "sign" or input[1] == "book") then
+			task.spawn(writes, m, input)
 		elseif input then
 			table.insert(m.inputs, input)
 			if input[1] == "move" or input[1] == "ride" then replicator:moved(id, input[2], input[3], input[4]) end

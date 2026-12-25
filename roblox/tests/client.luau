@@ -92,6 +92,8 @@ local function events(class: string, names: { string })
 end
 events("GuiObject", { "InputBegan", "InputEnded", "SelectionGained" })
 events("GuiButton", { "Activated" })
+events("TextBox", { "FocusLost" })
+roblox.implementMethod("TextBox", "CaptureFocus", function() end)
 events("RemoteEvent", { "OnClientEvent" })
 events("UserInputService", { "InputBegan", "InputEnded", "InputChanged", "TouchStarted", "TouchMoved", "TouchEnded" })
 events("DataModel", { "Loaded" })
@@ -1374,6 +1376,118 @@ check("they can't look straight back in a boat", math.abs(math.abs((rides[6] - r
 tell({ "ride", {} }, { "despawn", 80 }, { "despawn", 81 }, { "despawn", 82 }, { "teleport", { id = 10, at = { 24, 1, 20, 0, 0 } } })
 frames(10)
 all("teleported")
+
+-- Signs, writing, maps and frames
+local function press2(name: string) -- on the writing screen
+	for _, d in screen("FarlandsWriter"):GetDescendants() do
+		if d:IsA("TextButton") and d.Text == name then return signalOf(d, "Activated"):Fire() end
+	end
+	error("no button " .. name)
+end
+local function lines(): { any }
+	local boxes = {}
+	for _, d in screen("FarlandsWriter"):GetDescendants() do if d:IsA("TextBox") then table.insert(boxes, d) end end
+	table.sort(boxes, function(p, q) return p.Position.Y.Offset < q.Position.Y.Offset end)
+	return boxes
+end
+local function changed(b: any, to: string)
+	b.Text = to
+	signalOf(b, "changed Text"):Fire()
+end
+local function boards(): { any }
+	local found = {}
+	for _, d in folder:GetDescendants() do if d:IsA("SurfaceGui") then table.insert(found, d) end end
+	return found
+end
+tell({ "states", { ["700"] = { n = "oak_sign", p = "rotation=0,waterlogged=false", c = 0x8F7748, b = 0, s = { 4, 0, 4, 12, 16, 12 } } } }, { "block", { 10, 1, 10, 700 } },
+	{ "sign", { s = { 10, 1, 10, { x = 90, c = 0x660000, s = { 5, -1, 0, 1, -1, 0, 3, 0xFF0000, 1, 2, -1, 0 } }, 0 } } }, { "sign", { s = { 80, 1, 80, { x = 90, c = 0 }, 0 } } })
+frames(20)
+check("a sign waits for its words to be checked", #boards() == 0)
+tell({ "word", { 90, "Shop <\nred\n\n" } })
+frames(20)
+local board = boards()[1]
+check("then shows them, if it's near", #boards() == 1, #boards())
+check("in their colours, on the right lines", board:GetChildren()[1].Text == "Shop &lt;" or board:GetChildren()[1].Text == "Shop &lt;" or string.find(board:GetChildren()[2].Text, "FF0000", 1, true) ~= nil, board:GetChildren()[1].Text .. "|" .. board:GetChildren()[2].Text)
+do
+	local cf = board.Parent.CFrame
+	local at = cf.Position - Vector3.new(10.5, 1, 10.5) * STUDS
+	check("on the front of the board", (at - Vector3.new(0, 0.8333, 0.0467) * STUDS).Magnitude < 0.02 and cf.LookVector.Z > 0.99, tostring(at / STUDS))
+end
+tell({ "block", { 10, 1, 10, 0 } })
+frames(20)
+check("and goes with it", #boards() == 0)
+
+all("sign")
+tell({ "write", { at = { 10, 1, 10, 1 }, text = 91 } }, { "word", { 91, "one\n\n\n" } })
+frames(10)
+check("a sign to write on", screen("FarlandsWriter").Enabled and #lines() == 4 and lines()[1].Text == "one", #lines())
+shoot("sign")
+changed(lines()[2], "two")
+changed(lines()[3], string.rep("W", 40))
+check("no more than fits on it", lines()[3].Text == string.rep("W", 15), lines()[3].Text)
+changed(lines()[3], "")
+key(Enum.KeyCode.E)
+frames(6)
+check("nothing else opens then", not windowNow().Enabled)
+press2("Done")
+frames(6)
+check("sends only the lines that changed", sentNow("sign") == "sign 10 1 10 1 0 two 0 0")
+tell({ "wrote", false })
+frames(6)
+check("a no loses nothing", screen("FarlandsWriter").Enabled and lines()[2].Text == "two")
+press2("Try again")
+frames(6)
+tell({ "wrote", true })
+frames(6)
+check("a yes closes it", not screen("FarlandsWriter").Enabled and sentNow("sign") ~= nil)
+tell({ "draft", { pages = { 92 } } }, { "word", { 92, "My first page" } })
+frames(10)
+check("a book to write in", screen("FarlandsWriter").Enabled and lines()[1].Text == "My first page")
+press2("Next")
+changed(lines()[1], "And a second")
+shoot("write")
+press2("Back")
+check("each page is kept", lines()[1].Text == "My first page")
+press2("Save")
+frames(6)
+check("saves what's new", sentNow("book") == "book 0 2 1 And a second")
+tell({ "wrote", true })
+frames(6)
+all("book")
+
+local whole = buffer.create(5 + 128 * 128)
+buffer.writeu8(whole, 0, 1) -- not compressed: how many, and the same upside down
+buffer.writeu16(whole, 1, 16384)
+buffer.writeu16(whole, 3, 65535 - 16384)
+buffer.fill(whole, 5, 6)
+local before = #pictures
+tell({ "paints", table.create(252, 0x7FB238) }, { "map", { i = 3, at = { 0, 0, 128, 128 }, d = whole } }, { "map", { i = 3, c = { { "player", 0, 0, 8 }, { "banner_red", 100, -100, 8, 93 } } } }, { "word", { 93, "Home" } },
+	{ "spawn", { e = 95, k = "item_frame", at = { 10.5, 2.5, 12.03125, 0, 0 }, wide = 0.5, tall = 0.5 } }, { "look", { e = 95, l = { i = { "filled_map", 0, 3 }, r = 1 } } })
+frames(20)
+if painted then
+	check("a map is drawn", #pictures > before and buffer.readu32(pictures[#pictures][3], 0) == 0xFF38B27F or buffer.readu32(pictures[before + 1][3], 0) == 0xFF38B27F)
+end
+local wall = boards()[1]
+check("and hangs in its frame", wall and wall:FindFirstChild("Map") and wall.Map.Rotation == 90 and (not painted or pictured(wall.Map)))
+do
+	local here, player = false, false
+	for _, d in wall:GetDescendants() do
+		if d:IsA("TextLabel") then
+			if d.Text == "Home" then here = true elseif d.Text == "▲" then player = true end
+		end
+	end
+	check("with its banners but nobody's arrow", here and not player)
+	local cf = wall.Parent.CFrame
+	check("flat on the wall", (cf.Position - Vector3.new(10.5, 2.5, 12.03125) * STUDS).Magnitude < 0.01 and cf.LookVector.Z > 0.99, tostring(cf.LookVector))
+end
+camera.CFrame = roblox.CFrame.lookAt(camera.CFrame.Position, wall.Parent.CFrame.Position)
+tell({ "items", { w = 0, set = { { 40, "filled_map", 1, 0, 0, { i = 3 } } } } })
+frames(10)
+check("in the hand it's on the screen", screen("FarlandsHud").HeldMap.Visible and text("▲"))
+shoot("map")
+tell({ "items", { w = 0, set = { { 40 } } } }, { "despawn", 95 })
+frames(10)
+check("and gone with it", not screen("FarlandsHud").HeldMap.Visible and #boards() == 0)
 
 -- Gliding
 stick = Vector3.zero

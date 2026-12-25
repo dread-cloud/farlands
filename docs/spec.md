@@ -54,9 +54,9 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
   Bubble columns don't rock boats, an animal's own effects (besides speed) aren't known to the game, and its health isn't
   shown. Oars don't move and horses don't rear.
 - Grass, leaves and water have the plains' colours everywhere.
-- Books can be read, not written. Signs show no text. Scoreboards and boss bars aren't shown.
-- An item can get a new name once a minute, because Roblox allows players to write to others only that often
-  outside its chat.
+- Scoreboards and boss bars aren't shown. Words on signs show within 32 blocks, for the 60 nearest signs.
+- An item can get a new name, and a sign or book be written, once a minute, because Roblox
+  allows players to write to others only that often outside its chat.
 - Shulker boxes, banners and signs are plain boxes, chest lids don't open, and mobs and players are boxes too.
 - With shapes added for private tests, capes, shields, tridents in a hand, blocks and heads worn on the head, armour
   trims and dyed armour don't show, and all Java players have one of Minecraft's own skins.
@@ -74,7 +74,7 @@ Everything a Java player has that a Roblox player doesn't, in the order it's pla
 corrected by the server or stuck, then what they'd miss every day, then looks.
 
 1. ~~**Moving.**~~ Done, except players made bigger or smaller by the server.
-2. **Words in the world.** What signs say, writing signs and books, item frames' and maps' contents.
+2. ~~**Words in the world.**~~ Done: signs, writing on them and in books, maps, item frames.
 3. **On the screen.** Boss bars, scoreboards, the player list with its header and footer, progress in advancements,
    the health of what they ride, air left under water, frozen hearts and the absorption ones.
 4. **Fighting.** Measure how it feels with the delay, then choose what to do about it: the charge after a swing,

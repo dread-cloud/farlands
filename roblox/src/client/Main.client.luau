@@ -22,11 +22,14 @@ local Entities = require(script.Parent.Entities)
 local Figures = require(script.Parent.Figures)
 local Hud = require(script.Parent.Hud)
 local IconSheet = require(script.Parent.IconSheet)
+local Maps = require(script.Parent.Maps)
 local Renderer = require(script.Parent.Renderer)
+local Signs = require(script.Parent.Signs)
 local Sky = require(script.Parent.Sky)
 local Sounds = require(script.Parent.Sounds)
 local Talk = require(script.Parent.Talk)
 local Window = require(script.Parent.Window)
+local Writer = require(script.Parent.Writer)
 
 local REACH, HIT_REACH = 4.5, 3
 local TICK = 1 / 20
@@ -69,7 +72,9 @@ local bag = Bag.new()
 local recipes = Recipes.new()
 local words: { [number]: string } = {} -- names and texts from Minecraft, once Roblox has checked them
 local sounds = Sounds.new(renderer)
-local entities = Entities.new(renderer, words, world.looks, function(at) sounds:play("step", at, 0.6) end)
+local maps = Maps.new(words)
+local signs = Signs.new(world, renderer, words)
+local entities = Entities.new(renderer, words, world.looks, function(at) sounds:play("step", at, 0.6) end, maps)
 local pace: Physics.Pace = table.clone(Physics.USUAL)
 local mayFly, flying = false, false
 local walked = 0 -- since the last footstep
@@ -88,11 +93,14 @@ local hud: Hud.Hud
 local icons: IconSheet.IconSheet? = nil
 local window: Window.Window
 local talk: Talk.Talk
+local writer: Writer.Writer
 local function item(): Bag.Item? -- in the hand
 	return bag:get(slot)
 end
 local function showQuick()
 	hud:quick(function(n) return bag:get(n) end, slot, icons, world.looks, function(i: { any }): string return window:itemName(i) end)
+	local held, other = bag:get(slot), bag:get(40)
+	hud:holds(maps, (held and held[5] and held[5].i) or (other and other[5] and other[5].i))
 	window.dirty = true
 end
 local function choose(n: number)
@@ -183,7 +191,7 @@ controls = Controls.new({
 		if playing() then send("swap") end
 	end,
 	bag = function()
-		if not playing() or window.visible then return end
+		if not playing() or window.visible or writer.visible then return end
 		if mount and mount.bag then
 			send("inside") -- the server opens it
 			return
@@ -195,7 +203,7 @@ controls = Controls.new({
 		window:show()
 	end,
 	talk = function()
-		if window.visible or gone then return end
+		if window.visible or writer.visible or gone then return end
 		if talk.visible then
 			talk:hide()
 			return
@@ -212,6 +220,13 @@ controls = Controls.new({
 	end,
 })
 talk = Talk.new(words, function(n) send("phrase", n) end, function() controls.busy = window.visible end)
+writer = Writer.new(words, { send = send, closed = function() controls.busy = window.visible or talk.visible end })
+local function writing() -- they're about to
+	talk:hide()
+	window:hide()
+	controls:drop()
+	controls.busy = true
+end
 window = Window.new(bag, recipes, world, words, {
 	send = send,
 	open = function() controls.does.bag() end,
@@ -278,6 +293,8 @@ local on: { [string]: (any) -> () } = {
 	chunk = function(c)
 		world:addChunk(c.x, c.z, c.s, c.low, c.floor)
 		changes(c.changes)
+		signs:unload(c.x, c.z)
+		for _, s in c.signs or {} do signs:set(s) end
 		renderer:chunk(c.x, c.z)
 	end,
 	deeper = function(c)
@@ -288,7 +305,21 @@ local on: { [string]: (any) -> () } = {
 	unload = function(c)
 		world:removeChunk(c[1], c[2])
 		renderer:unload(c[1], c[2])
+		signs:unload(c[1], c[2])
 	end,
+	sign = function(s) signs:set(s.s) end,
+	paints = function(p) maps:colours(p) end,
+	map = function(m) maps:update(m) end,
+	write = function(w) -- the server lets them write on a sign
+		local state = world:get(w.at[1], w.at[2], w.at[3])
+		writing()
+		writer:sign(w.at, w.text, state ~= nil and string.find(world:look(state).name, "hanging_sign$") ~= nil)
+	end,
+	draft = function(d)
+		writing()
+		writer:book(d.pages)
+	end,
+	wrote = function(ok) writer:answer(ok) end,
 	block = function(b)
 		local shown = world:get(b[1], b[2], b[3])
 		world:set(b[1], b[2], b[3], b[4])
@@ -299,6 +330,8 @@ local on: { [string]: (any) -> () } = {
 		table.clear(world.guesses)
 		renderer:clear()
 		entities:clear()
+		signs:clear()
+		writer:hide()
 		entities.me = w.e
 		getOff()
 		pace = { speed = pace.speed, fly = pace.fly }
@@ -370,6 +403,7 @@ local on: { [string]: (any) -> () } = {
 		hud:vitals(health, food)
 		if health <= 0 then
 			controls:drop()
+			writer:hide()
 			window:close()
 			hud:say("You died", "Respawn")
 		elseif not gone then
@@ -425,6 +459,8 @@ local on: { [string]: (any) -> () } = {
 		words[w[1]] = w[2]
 		if gone and reason == w[1] then hud:say(w[2], "Join again") end
 		entities:word(w[1], w[2])
+		maps:word(w[1])
+		writer:word(w[1], w[2])
 		showQuick()
 		local t = shows.title
 		if t and words[t.title] and words[t.sub] then
@@ -458,6 +494,7 @@ local on: { [string]: (any) -> () } = {
 	left = function(l)
 		gone = true
 		window:hide()
+		writer:hide()
 		state = nil
 		controls:drop()
 		Loading.hide()
@@ -653,7 +690,9 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 		local body = player.Character and player.Character.PrimaryPart
 		if body then body.CFrame = CFrame.new(at) end
 		renderer:follow(x, y, z)
+		signs:step(now, x, y, z)
 	end
+	writer:step(now)
 	renderer:step(if loading then 0.012 else 0.004)
 	talk:step()
 	sounds:step()

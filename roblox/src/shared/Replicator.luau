@@ -5,7 +5,7 @@
 -- Plain Luau, no Roblox calls.
 local Base64 = require("./Base64")
 
-type Chunk = { x: number, z: number, sections: { any }, floor: number, changes: { [string]: { number } } }
+type Chunk = { x: number, z: number, sections: { any }, floor: number, changes: { [string]: { number } }, signs: { [string]: { any } } }
 type Viewer = { world: string, x: number, y: number, z: number, chunks: { [string]: number }, looks: number } -- the lowest section sent of each
 type Send = (player: string, kind: string, payload: any) -> ()
 
@@ -18,6 +18,9 @@ function Replicator.new(send: Send, radius: number)
 		chunks = {} :: { [string]: { [string]: Chunk } },
 		looks = {} :: { any },
 		entities = {} :: { [number]: any },
+		maps = {} :: { [number]: { parts: { any }, icons: any } },
+		charts = {} :: { [string]: { [number]: boolean } }, -- which of those each player has been shown
+		paints = nil :: any, -- the colours in them
 		dressed = {} :: { [number]: any }, -- the last word on how each of them looks
 		viewers = {} :: { [string]: Viewer },
 		recipes = {} :: { any },
@@ -35,6 +38,7 @@ function Replicator.remove(self: Replicator, player: string)
 	self.viewers[player] = nil
 	self.taught[player] = nil
 	self.stocked[player] = nil
+	self.charts[player] = nil
 end
 
 function Replicator.moved(self: Replicator, player: string, x: number, y: number, z: number)
@@ -59,7 +63,8 @@ function Replicator.event(self: Replicator, e: any)
 		for _, s in e.s do
 			if type(s.d) == "string" then s.d = Base64.decode(s.d) end -- once here rather than on every device, and Roblox packs it smaller
 		end
-		world[at] = { x = e.x, z = e.z, sections = e.s, floor = e.f or -math.huge, changes = {} }
+		world[at] = { x = e.x, z = e.z, sections = e.s, floor = e.f or -math.huge, changes = {}, signs = {} }
+		for _, s in e.n or {} do world[at].signs[`{s[1]},{s[2]},{s[3]}`] = s end
 		for _, v in self.viewers do -- a newer copy: send it again on the next step
 			if v.world == e.w then v.chunks[at] = nil end
 		end
@@ -83,6 +88,38 @@ function Replicator.event(self: Replicator, e: any)
 				self.send(id, "block", b)
 			end
 		end
+	elseif t == "sign" then
+		local s = e.s
+		local at = s[1] // 16 .. "," .. s[3] // 16
+		local chunk = self.chunks[e.w] and self.chunks[e.w][at]
+		if not chunk then return end
+		chunk.signs[`{s[1]},{s[2]},{s[3]}`] = if s[4] == 0 and s[5] == 0 then nil else s
+		each(self, e.w, at, "sign", { s = s, words = e.words })
+	elseif t == "paints" then
+		self.paints = e.c
+	elseif t == "map" then
+		local map = self.maps[e.i] or { parts = {}, icons = nil }
+		self.maps[e.i] = map
+		if e.c then map.icons = e
+		else
+			e.d = Base64.decode(e.d)
+			if e.at[3] == 128 and e.at[4] == 128 then map.parts = {} end -- all of it
+			table.insert(map.parts, e)
+		end
+		for id, charts in self.charts do
+			if charts[e.i] then self.send(id, "map", e) end
+		end
+	elseif t == "chart" then -- from now on this player sees that map
+		local charts, map = self.charts[e.p], self.maps[e.i]
+		if not charts then
+			charts = {}
+			self.charts[e.p] = charts
+			self.send(e.p, "paints", self.paints)
+		end
+		if charts[e.i] or not map then return end
+		charts[e.i] = true
+		for _, part in map.parts do self.send(e.p, "map", part) end
+		if map.icons then self.send(e.p, "map", map.icons) end
 	elseif t == "spawn" then
 		self.entities[e.e] = e
 		self.dressed[e.e] = nil
@@ -204,7 +241,16 @@ function Replicator.step(self: Replicator, player: string, most: number)
 			if b[2] // 16 >= low and b[2] // 16 < before then table.insert(changes, b) end
 		end
 		v.chunks[at] = low
-		self.send(player, if before == math.huge then "chunk" else "deeper", { x = chunk.x, z = chunk.z, s = sections, changes = changes, low = low, floor = chunk.floor })
+		local signs, words = {}, {}
+		if before == math.huge then
+			for _, s in chunk.signs do
+				table.insert(signs, s)
+				for side = 4, 5 do
+					if s[side] ~= 0 then table.insert(words, s[side].x) end
+				end
+			end
+		end
+		self.send(player, if before == math.huge then "chunk" else "deeper", { x = chunk.x, z = chunk.z, s = sections, changes = changes, low = low, floor = chunk.floor, signs = signs, words = words })
 	end
 end
 

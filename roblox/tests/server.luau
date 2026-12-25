@@ -301,6 +301,50 @@ check("with its text filtered", word and word[2] == "Steve ####### joined", word
 check("never as it was", not string.find(serde.encode("json", got), "badword", 1, true))
 check("only for whom it's meant", told("Bob", "system") == nil and told("Bob", "health").health == 12 and told("Ann", "health") == nil)
 
+answers = { { t = "world", p = "11", w = "w", e = 1, mode = "survival" }, { t = "chunk", w = "w", x = 0, z = 0, f = 0, s = {}, n = { { 1, 2, 3, { x = "a badword\nsign", c = 0 }, 0 } } } }
+pass(1)
+do
+	local c = told("Ann", "chunk")
+	local id = c and c.signs[1] and c.signs[1][4].x
+	local said = nil
+	for _, m in got.Ann do if m[1] == "word" and m[2][1] == id then said = m[2][2] end end
+	check("signs are filtered too", said == "a #######\nsign", said)
+end
+answers = { { t = "sign", w = "w", s = { 1, 2, 3, 0, { x = "back", c = 0 } } } }
+pass(1)
+check("and change", told("Ann", "sign") and type(told("Ann", "sign").s[5].x) == "number" and told("Bob", "sign") == nil)
+pass(60)
+sent(11, "sign")
+fromClient:Fire(a, { { "sign", 1, 2, 3, 1, "bad", 0, 0, "word" } })
+fromClient:Fire(a, { { "sign", 1, 2, 3, 1, "one", "two", "three", "four", "five" } })
+fromClient:Fire(a, { { "sign", 1, 2, 3, 1, "one\nline", 0, 0, 0 } })
+pass(0.5)
+check("what they write on a sign is sent", told("Ann", "wrote") == true and #sent(11, "sign") == 1 and filtered[#filtered] == "bad\nword")
+fromClient:Fire(a, { { "sign", 1, 2, 3, 1, "again", 0, 0, 0 } })
+pass(0.5)
+check("but not all the time", told("Ann", "wrote") == false and #sent(11, "sign") == 0)
+fromClient:Fire(a, { { "sign", 1, 2, 3, 1, 0, 0, 0, 0 } })
+pass(0.5)
+check("leaving it be is always fine", told("Ann", "wrote") == true and #sent(11, "sign") == 1)
+pass(60)
+fromClient:Fire(a, { { "book", 0, 2, 0, "fine", 1, "a badword\nhere" } })
+pass(0.5)
+check("nor what Roblox doesn't allow", told("Ann", "wrote") == false and #sent(11, "book") == 0)
+pass(4)
+fromClient:Fire(a, { { "book", "Title", 1, 0, "fine" } })
+pass(0.5)
+check("a book goes through", told("Ann", "wrote") == true and #sent(11, "book") == 1)
+answers = { { t = "paints", c = { 1 } }, { t = "map", i = 4, at = { 0, 0, 128, 128 }, d = "AAAA" }, { t = "map", i = 4, at = { 1, 1, 1, 1 }, d = "AAAA" }, { t = "map", i = 4, at = { 0, 0, 128, 128 }, d = "AQAA" } }
+pass(0.5)
+check("maps are only for who has seen them", told("Ann", "map") == nil and told("Bob", "map") == nil)
+answers = { { t = "chart", p = "22", i = 4 } }
+pass(0.5)
+do
+	local count = 0
+	for _, m in got.Bob do if m[1] == "map" then count += 1 end end
+	check("then all of it, but nothing twice", count == 1 and told("Bob", "paints")[1] == 1 and told("Ann", "map") == nil, count)
+end
+
 ---------------------------------------------------------------- trouble, and leaving
 status = 500
 pass(3)

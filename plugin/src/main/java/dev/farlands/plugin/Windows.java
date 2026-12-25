@@ -106,6 +106,8 @@ final class Windows {
     private int dry; // for how many ticks it has been paid for without giving anything
     private String choices = "";
     private ItemStack book; // being read
+    private ServerboundEditBookPacket written; // to be sent as soon as Paper takes it: it kicks who writes twice in a second
+    private long wroteAt = System.nanoTime() - 2_000_000_000L;
     private int page;
     private boolean bookChanged;
     volatile boolean creative;
@@ -236,6 +238,37 @@ final class Windows {
         book = i;
         page = 0;
         bookChanged = true;
+    }
+
+    /** They used the book and quill in their hand: Minecraft leaves opening it to the game. @return whether it was one */
+    synchronized boolean draft(int held) {
+        if (window != 0 || !writes(held)) return false;
+        JsonArray pages = new JsonArray();
+        List<String> now = pages(mine[held]);
+        if (now != null) now.forEach(pages::add);
+        JsonObject e = new JsonObject();
+        e.add("pages", pages);
+        host.tell(id, "draft", e, true);
+        return true;
+    }
+
+    private boolean writes(int held) {
+        return mine[held] != null && blocks.item(mine[held].getId()).equals("writable_book");
+    }
+
+    /** What they wrote in it. The pages they left alone aren't sent back: what they saw of those went through Roblox's filter. */
+    synchronized void write(JsonArray in, int held) {
+        if (!writes(held)) return;
+        List<String> pages = new ArrayList<>(Objects.requireNonNullElse(pages(mine[held]), List.of()));
+        int count = in.get(2).getAsInt();
+        while (pages.size() < count) pages.add("");
+        pages = pages.subList(0, count);
+        for (int i = 3; i < in.size(); i += 2) {
+            int n = in.get(i).getAsInt();
+            if (n >= 0 && n < count) pages.set(n, in.get(i + 1).getAsString());
+        }
+        String title = in.get(1).getAsJsonPrimitive().isString() ? in.get(1).getAsString().strip() : "";
+        written = new ServerboundEditBookPacket(held, pages, title.isEmpty() ? null : title);
     }
 
     private static int slot(JsonArray in, int i, int count) {
@@ -475,6 +508,11 @@ final class Windows {
     // ---- to Roblox, once a tick ----
 
     synchronized void flush() {
+        if (written != null && System.nanoTime() - wroteAt > 1_200_000_000L) {
+            send.accept(written);
+            written = null;
+            wroteAt = System.nanoTime();
+        }
         if (cursor != null && System.nanoTime() - lastClick > TIDY_NANOS) tidy();
         if (note != null) {
             JsonObject e = new JsonObject();
@@ -720,6 +758,8 @@ final class Windows {
         int lasts = most != null ? most : blocks.lasts(i.getId());
         if (damage != null && damage > 0 && lasts > 0) more.addProperty("d", Math.round(100f * (lasts - damage) / lasts));
         if (most(i) != 64) more.addProperty("m", most(i));
+        Integer map = c.get(DataComponentTypes.MAP_ID);
+        if (map != null) more.addProperty("i", map);
         if (!more.isEmpty()) one.add(more);
     }
 

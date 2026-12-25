@@ -54,6 +54,8 @@ public final class Gateway implements AutoCloseable {
     private static final int MAX_INPUTS = 80; // per player per call: two seconds of movement, and then some
     private static final int MAX_COMMAND = 256;
     private static final int MAX_NAME = 50;
+    private static final int MAX_LINE = 60; // of a sign
+    private static final int MAX_TITLE = 32, MAX_PAGE = 1024, MAX_PAGES = 100; // of a book, by Minecraft's rules
     private static final long HOST_TIMEOUT_NANOS = 30_000_000_000L;
 
     private final Settings settings;
@@ -190,6 +192,26 @@ public final class Gateway implements AutoCloseable {
 
     /** [kind, number, number, ...]: every number finite and in a sane range, the count right for its kind. */
     private static void checkInput(JsonArray in) {
+        switch (in.get(0).getAsString()) {
+            case "sign" -> { // x, y, z, 1 for the front, and four lines, each a text or 0 if it stays as it is
+                if (in.size() != 9) throw new IllegalArgumentException("Wrong input length");
+                for (int i = 1; i < 5; i++) number(in, i, 3.0e7);
+                for (int i = 5; i < 9; i++) if (in.get(i).getAsJsonPrimitive().isNumber()) number(in, i, 0); else text(in, i, MAX_LINE);
+                return;
+            }
+            case "book" -> { // its title when it's done or 0, how many pages there are, and those that changed: which, text, ...
+                if (in.size() < 3 || in.size() > 3 + 2 * MAX_PAGES || in.size() % 2 == 0) throw new IllegalArgumentException("Wrong input length");
+                if (in.get(1).getAsJsonPrimitive().isNumber()) number(in, 1, 0); else text(in, 1, MAX_TITLE);
+                number(in, 2, MAX_PAGES);
+                for (int i = 3; i < in.size(); i += 2) {
+                    number(in, i, MAX_PAGES);
+                    page(in, i + 1);
+                }
+                return;
+            }
+            default -> {
+            }
+        }
         int numbers = switch (in.get(0).getAsString()) {
             case "move" -> 6; // x, y, z, yaw, pitch, flags
             case "ride" -> 7; // where it is (x, y, z, yaw), where they look (yaw, pitch), flags
@@ -231,6 +253,17 @@ public final class Gateway implements AutoCloseable {
         if (!in.get(i).getAsJsonPrimitive().isString()) throw new IllegalArgumentException("Not a text");
         String s = in.get(i).getAsString();
         if (s.length() > most || s.chars().anyMatch(c -> c < ' ' || c == 127 || c == '\u00a7')) throw new IllegalArgumentException("Bad text");
+    }
+
+    private static void number(JsonArray in, int i, double most) {
+        if (!in.get(i).getAsJsonPrimitive().isNumber() || !(Math.abs(in.get(i).getAsDouble()) <= most)) throw new IllegalArgumentException("Bad number");
+    }
+
+    /** A page of a book: the only text with line breaks. */
+    private static void page(JsonArray in, int i) {
+        if (!in.get(i).getAsJsonPrimitive().isString()) throw new IllegalArgumentException("Not a text");
+        String s = in.get(i).getAsString();
+        if (s.length() > MAX_PAGE || s.chars().anyMatch(c -> c < ' ' && c != '\n' || c == 127 || c == '\u00a7')) throw new IllegalArgumentException("Bad text");
     }
 
     private static String error(String message) {

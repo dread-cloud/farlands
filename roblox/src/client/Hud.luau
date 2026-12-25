@@ -131,6 +131,9 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 		theirs:GetPropertyChangedSignal("Visible"):Connect(hide)
 	end)
 
+	-- A map they hold
+	local map = make("Frame", gui, { Name = "HeldMap", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -16), Size = UDim2.fromOffset(math.min(260, screen.Y * 0.38), math.min(260, screen.Y * 0.38)), BackgroundTransparency = 1, Visible = false })
+	make("UIStroke", map, { Color = Theme.panel, Thickness = 6 })
 	local hurt = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.bad, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 0 })
 	local cover = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.dim, BackgroundTransparency = 0.25, BorderSizePixel = 0, Visible = false, Active = true, ZIndex = 5 })
 	local message = make("TextLabel", cover, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.new(0.8, 0, 0, 80), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 26, TextWrapped = true, TextColor3 = Theme.text, Text = "", ZIndex = 5 })
@@ -140,7 +143,7 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	answer.Activated:Connect(onButton)
 	local note = make("TextLabel", gui, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(0.8, 0, 0, 26), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 19, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
 	return setmetatable({
-		xp = xpFill, level = level, title = title, sub = sub, line = line, titled = 0, lined = 0,
+		map = map, hung = nil :: any, screen = screen, xp = xpFill, level = level, title = title, sub = sub, line = line, titled = 0, lined = 0,
 		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, hurt = hurt, sneak = sneak,
 		cover = cover, message = message, button = answer, note = note, noted = 0, named = 0, itemName = "", before = 20,
 	}, Hud)
@@ -203,6 +206,17 @@ function Hud.above(self: Hud, text: string)
 	task.delay(3, function()
 		if self.lined == mine then self.line.Text = "" end
 	end)
+end
+
+-- The map they hold, or nil. On a touch screen it's out of the way of the buttons
+function Hud.holds(self: Hud, maps: any, id: number?)
+	if self.hung and self.hung.id == id then return end
+	if self.hung then maps:drop(self.hung) end
+	self.hung = if id then maps:hang(id, self.map, false) else nil
+	self.map.Visible = id ~= nil
+	local touch = self.controls:device() == "touch"
+	self.map.AnchorPoint = Vector2.new(1, if touch then 0 else 1)
+	self.map.Position = if touch then UDim2.new(1, -16, 0, 16) else UDim2.new(1, -16, 1, -16)
 end
 
 -- A line at the top for a few seconds

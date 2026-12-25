@@ -13,18 +13,20 @@ local Icons = require(Shared.Icons)
 local World = require(Shared.World)
 local Figures = require(script.Parent.Figures)
 local IconSheet = require(script.Parent.IconSheet)
+local Maps = require(script.Parent.Maps)
 local Renderer = require(script.Parent.Renderer)
 local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("Theme")) :: any
 local STUDS = Renderer.STUDS
 
 -- See docs/protocol.md, `look`
-type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }? }
+type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }?, r: number? }
 type Figure = {
 	kind: string, model: Model, at: { number }, to: { number }, width: number, height: number, -- as Minecraft gives them
 	wide: number, tall: number, -- with its size taken into account
 	solid: boolean, word: number?, label: TextLabel?, user: number?, look: Look,
 	parts: { [BasePart]: Color3 }, red: number?, dead: number?, swung: number?, walked: number,
 	body: Figures.Body?, order: {}?, -- which one it's waiting for: a new one means it no longer wants the old
+	map: Maps.Hung?, hung: number?, -- a frame on a wall: the map in it, and the renderer's originX when it was put there
 	pushes: number?, -- out of its place; 2 only from above
 	glided: number, turned: number, -- for how many ticks, and how far they lean into a turn
 	age: number, stride: number, speed: number, facing: number, -- see Figures.Pose; `facing` is where its body faces, `at` its head
@@ -46,13 +48,13 @@ for _, kind in { "item", "experience_orb", "arrow", "spectral_arrow", "trident",
 	"eye_of_ender", "experience_bottle", "splash_potion", "lingering_potion", "small_fireball", "fishing_bobber", "firework_rocket", "llama_spit", "wind_charge", "breeze_wind_charge", "ominous_item_spawner" } do UNTOUCHABLE[kind] = true end
 local UNSEEN: { [string]: boolean } = { text_display = true, marker = true, interaction = true, area_effect_cloud = true }
 local PICTURED: { [string]: boolean } = {} -- shown as the picture of an item
-for _, kind in { "item", "item_display", "snowball", "egg", "ender_pearl", "eye_of_ender", "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "ominous_item_spawner", "item_frame", "glow_item_frame" } do PICTURED[kind] = true end
+for _, kind in { "item", "item_display", "snowball", "egg", "ender_pearl", "eye_of_ender", "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "ominous_item_spawner"} do PICTURED[kind] = true end
 
 -- `words`: names, by number, once they've been checked. `stepped`: someone else's footstep.
-function Entities.new(renderer: Renderer.Renderer, words: { [number]: string }, looks: { [number]: World.Look }, stepped: ({ number }) -> ())
-	return setmetatable({ renderer = renderer, words = words, looks = looks, stepped = stepped, icons = nil :: IconSheet.IconSheet?, bodies = nil :: Figures.Figures?, moving = {} :: { BasePart }, places = {} :: { CFrame }, turn = 0, figures = {} :: { [number]: Figure }, me = -1, mount = -1, drive = nil :: { number }? }, Entities)
+function Entities.new(renderer: Renderer.Renderer, words: { [number]: string }, looks: { [number]: World.Look }, stepped: ({ number }) -> (), maps: Maps.Maps)
+	return setmetatable({ renderer = renderer, words = words, looks = looks, maps = maps, stepped = stepped, icons = nil :: IconSheet.IconSheet?, bodies = nil :: Figures.Figures?, moving = {} :: { BasePart }, places = {} :: { CFrame }, turn = 0, figures = {} :: { [number]: Figure }, me = -1, mount = -1, drive = nil :: { number }? }, Entities)
 end
-export type Entities = typeof(Entities.new(nil :: any, nil :: any, nil :: any, nil :: any))
+export type Entities = typeof(Entities.new(nil :: any, nil :: any, nil :: any, nil :: any, nil :: any))
 
 local function rgb(c: number): Color3 return Color3.fromRGB(c // 65536, c // 256 % 256, c % 256) end
 
@@ -133,8 +135,58 @@ local function measure(f: Figure)
 	if f.kind == "player" then f.tall *= if pose == 1 then 1.5 / 1.8 elseif pose == 3 or pose == 5 then 0.6 / 1.8 else 1 end
 end
 
+local FRAMES: { [string]: Color3 } = { item_frame = Color3.fromRGB(143, 104, 62), glow_item_frame = Color3.fromRGB(95, 160, 140) }
+
+-- A frame hangs flat on something, and `at` is its middle. Which way it faces is in how it's turned.
+local function hangs(at: { number }): CFrame
+	return CFrame.Angles(math.rad(at[5]), 0, 0) * CFrame.Angles(0, math.rad(180 - at[4]), 0)
+end
+
+local function frame(self: Entities, f: Figure)
+	local look = f.look
+	local item = look.i
+	local map = item and item[3]
+	if f.map then
+		self.maps:drop(f.map)
+		f.map = nil
+	end
+	f.model:ClearAllChildren()
+	f.parts, f.hung = {}, nil
+	local wide = if map then 1 else 0.75
+	f.wide, f.tall = wide, wide
+	local board = box(f, Vector3.new(wide, wide, 1 / 16), 0, FRAMES[f.kind])
+	board.CFrame = CFrame.identity
+	board.Transparency = if look.h then 1 else 0
+	f.model.PrimaryPart = board
+	if not item then return end
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = if map then 128 / STUDS else 50
+	gui.LightInfluence = if f.kind == "glow_item_frame" then 0 else 1
+	gui.MaxDistance = 64 * STUDS
+	gui.Parent = board
+	if map then
+		local hung = self.maps:hang(map, gui, true)
+		hung.back.Rotation = (look.r or 0) % 4 * 90
+		f.map = hung
+	elseif self.icons then
+		local icon = Instance.new("ImageLabel")
+		icon.AnchorPoint = Vector2.new(0.5, 0.5)
+		icon.Position = UDim2.fromScale(0.5, 0.5)
+		icon.Size = UDim2.fromScale(0.5 / wide, 0.5 / wide)
+		icon.Rotation = (look.r or 0) * 45
+		icon.BackgroundTransparency = 1
+		icon.BorderSizePixel = 0
+		icon.ImageRectSize = Vector2.one * Icons.SIZE
+		icon.Parent = gui
+		self.icons:show({ icon = icon, wants = item[1] }, item[1], self.looks[item[2]])
+	end
+end
+
 -- The figure as it looks now. The model's own part is at its feet, and everything turns around that.
 local function build(self: Entities, f: Figure)
+	if FRAMES[f.kind] then return frame(self, f) end
 	local look = f.look
 	measure(f)
 	f.parts = {}
@@ -209,7 +261,7 @@ function Entities.spawn(self: Entities, e: any)
 	local f: Figure = {
 		kind = e.k, model = Instance.new("Model"), at = table.clone(e.at), to = e.at, width = e.wide or 0.6, height = e.tall or 1.8, wide = 0, tall = 0,
 		solid = not UNTOUCHABLE[e.k], word = e.n, label = nil, user = e.u, look = {}, parts = {}, red = nil, dead = nil, swung = nil, walked = 0,
-		pushes = e.x, body = nil, order = nil, glided = 0, turned = 0, age = math.random() * 1000, stride = 0, speed = 0, facing = e.at[4],
+		map = nil, hung = nil, pushes = e.x, body = nil, order = nil, glided = 0, turned = 0, age = math.random() * 1000, stride = 0, speed = 0, facing = e.at[4],
 	}
 	build(self, f)
 	f.model.Parent = self.renderer.folder
@@ -221,7 +273,7 @@ local SLOTS = { "main_hand", "off_hand", "helmet", "chestplate", "leggings", "bo
 -- What changes often (its name) doesn't need it built again
 local function shape(l: Look): string
 	local i = l.i
-	local all = { `{l.h} {l.s} {l.c} {l.z} {l.v} {l.b} {l.a} {l.p == 4} {l.p == 1} {l.p == 3 or l.p == 5} {l.n ~= nil} {i and i[1]} {i and i[2]}`, table.concat(l.k or {}, "/") }
+	local all = { `{l.h} {l.s} {l.c} {l.z} {l.v} {l.b} {l.a} {l.p == 4} {l.p == 1} {l.p == 3 or l.p == 5} {l.n ~= nil} {i and i[1]} {i and i[2]} {i and i[3]} {l.r}`, table.concat(l.k or {}, "/") }
 	for _, slot in SLOTS do
 		local worn = l.w and l.w[slot]
 		table.insert(all, if worn then `{worn[1]} {worn[2]}` else "")
@@ -234,7 +286,7 @@ function Entities.look(self: Entities, id: number, look: Look)
 	if not f then return end
 	local same = shape(f.look) == shape(look)
 	f.look = look
-	measure(f)
+	if not FRAMES[f.kind] then measure(f) end
 	if not same then build(self, f) elseif f.label and not f.word and look.n then f.label.Text = self.words[look.n] or f.label.Text end
 end
 
@@ -304,6 +356,7 @@ function Entities.despawn(self: Entities, id: number)
 	if f then
 		self.figures[id] = nil
 		undress(self, f)
+		if f.map then self.maps:drop(f.map) end
 		f.model:Destroy()
 	end
 end
@@ -314,6 +367,13 @@ function Entities.aim(self: Entities, origin: { number }, direction: { number },
 	for id, f in self.figures do
 		if not f.solid or id == self.mount then continue end
 		local x, y, z, half = f.at[1], f.at[2], f.at[3], f.wide / 2 + 0.05
+		if FRAMES[f.kind] then
+			local out = hangs(f.at).LookVector
+			local a, b, c = 0.03 + (1 - math.abs(out.X)) * (half - 0.05), 0.03 + (1 - math.abs(out.Y)) * (half - 0.05), 0.03 + (1 - math.abs(out.Z)) * (half - 0.05)
+			local hit = Aim.box(origin, direction, { x - a, y - b, z - c, x + a, y + b, z + c }, nearest)
+			if hit then best, nearest = id, hit end
+			continue
+		end
 		local hit = Aim.box(origin, direction, { x - half, y, z - half, x + half, y + f.tall, z + half }, nearest)
 		if hit then best, nearest = id, hit end
 	end
@@ -361,6 +421,12 @@ function Entities.step(self: Entities, dt: number)
 	self.turn += 1
 	local eye = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or Vector3.zero
 	local function one(id: number, f: Figure)
+		if FRAMES[f.kind] then
+			if f.hung == self.renderer.originX and f.at == f.to then return end
+			f.hung, f.at = self.renderer.originX, f.to
+			f.model:PivotTo(CFrame.new(self.renderer:at(f.to[1], f.to[2], f.to[3])) * hangs(f.to))
+			return
+		end
 		local at, to = f.at, f.to
 		if f.red and now > f.red then
 			f.red = nil

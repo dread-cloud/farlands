@@ -43,7 +43,9 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final Map<String, float[][]> seats = new HashMap<>();
     private final Map<String, float[]> sits = new HashMap<>();
     final Kinds kinds = new Kinds();
-    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill, rocketPulls, hands; // see data()
+    /** The colours of a map, from number 4; before that there's nothing. */
+    final com.google.gson.JsonArray paints = new com.google.gson.JsonArray();
+    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill, rocketPulls, hands, frameTurn; // see data()
     private static final Pattern NOT_STOCK = Pattern.compile("air|.*command_block.*|structure_(block|void)|jigsaw|barrier|light|debug_stick|test_.*|knowledge_book|spawner|trial_spawner|vault|petrified_oak_slab");
 
     ServerBlocks() throws ReflectiveOperationException {
@@ -147,6 +149,9 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
 
         String mobs = "net.minecraft.world.entity.";
         flags = data("net.minecraft.world.entity.Entity", "DATA_SHARED_FLAGS_ID");
+        frameTurn = data(mobs + "decoration.ItemFrame", "DATA_ROTATION");
+        Method paint = Class.forName("net.minecraft.world.level.material.MapColor").getMethod("getColorFromPackedId", int.class);
+        for (int i = 4; i < 256; i++) paints.add((int) paint.invoke(null, i) & 0xFFFFFF);
         name = data("net.minecraft.world.entity.Entity", "DATA_CUSTOM_NAME");
         nameShown = data("net.minecraft.world.entity.Entity", "DATA_CUSTOM_NAME_VISIBLE");
         pose = data("net.minecraft.world.entity.Entity", "DATA_POSE");

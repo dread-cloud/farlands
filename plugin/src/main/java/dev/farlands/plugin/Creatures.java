@@ -30,6 +30,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.Equipment;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.Pose;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.object.FallingBlockData;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
+import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerInfoUpdatePacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.*;
 
@@ -335,6 +336,9 @@ final class Creatures {
         } else if (n == blocks.text && s.type.equals("text_display") && value instanceof Component) {
             name(s, value);
             flag(s.look, "v", true);
+        } else if (n == blocks.frameTurn && s.type.endsWith("item_frame") && value instanceof Integer turn) {
+            if (turn == 0) s.look.remove("r");
+            else s.look.addProperty("r", turn);
         } else if (n == blocks.shownBlock && s.type.equals("block_display") && value instanceof Integer state) block(s, state);
         else if (value instanceof ItemStack i) { // something lying there, thrown, or in a frame
             if (empty(i)) s.look.remove("i");
@@ -373,6 +377,8 @@ final class Creatures {
         int block = blocks.blockOf(i.getId());
         if (block != 0) host.describe(block);
         a.add(block);
+        Integer map = i.getDataComponentsPatch() == null ? null : i.getDataComponentsPatch().get(DataComponentTypes.MAP_ID);
+        if (map != null) a.add(map);
         return a;
     }
 

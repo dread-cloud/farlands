@@ -29,6 +29,17 @@ public final class Host {
         final Set<String> viewers = new HashSet<>();
         int minSection;
         int[][] sections = {};
+        Map<Place, String> signs = Map.of(); // what they say, as [x,y,z,front,back]
+    }
+
+    public record Place(int x, int y, int z) {
+    }
+
+    private static final class Chart {
+        final byte[] colours = new byte[MAP * MAP];
+        final Set<String> viewers = new HashSet<>();
+        String icons = "[]";
+        int patches = PATCHES; // since it was last sent whole
     }
 
     private static final class Entity {
@@ -43,6 +54,7 @@ public final class Host {
 
     private static final long SAME_SOUND_NANOS = 150_000_000;
     private static final int MOST_SOUNDS = 40; // in that time
+    private static final int MAP = 128, PATCHES = 20;
 
     public final String id;
     private final PlayerLink.BlockCatalog catalog;
@@ -50,6 +62,7 @@ public final class Host {
     private final Map<ChunkKey, Chunk> chunks = new HashMap<>();
     private final Map<Integer, Entity> entities = new HashMap<>();
     private final Map<String, Slot> slots = new HashMap<>();
+    private final Map<Integer, Chart> maps = new HashMap<>();
     private final BitSet described = new BitSet();
     private final Map<Integer, String> recipes = new HashMap<>();
     private final Set<String> had = new HashSet<>();
@@ -156,6 +169,7 @@ public final class Host {
     }
 
     private void left(String player, String reason) {
+        for (Chart m : maps.values()) m.viewers.remove(player);
         JsonObject e = new JsonObject();
         e.addProperty("reason", reason);
         tell(player, "left", e, true);
@@ -170,14 +184,18 @@ public final class Host {
         return c != null && c.viewers.add(player); // already a viewer: the server is sending it again for a reason
     }
 
-    /** @param sections block states per section from {@code minSection} up; null means all air */
-    public synchronized void chunk(String player, ChunkKey key, int minSection, int[][] sections) {
+    /**
+     * @param sections block states per section from {@code minSection} up; null means all air
+     * @param signs what the signs in it say, as in {@link #sign}
+     */
+    public synchronized void chunk(String player, ChunkKey key, int minSection, int[][] sections, Map<Place, String> signs) {
         Chunk c = chunks.computeIfAbsent(key, k -> new Chunk());
         boolean first = c.viewers.isEmpty();
         c.viewers.add(player);
-        if (!first && c.minSection == minSection && Arrays.deepEquals(c.sections, sections)) return;
+        if (!first && c.minSection == minSection && Arrays.deepEquals(c.sections, sections) && c.signs.equals(signs)) return;
         c.minSection = minSection;
         c.sections = sections;
+        c.signs = new HashMap<>(signs);
         StringBuilder out = new StringBuilder("{\"t\":\"chunk\",\"w\":").append(quote(key.world()))
                 .append(",\"x\":").append(key.x()).append(",\"z\":").append(key.z())
                 .append(",\"f\":").append(minSection + floor(sections)).append(",\"s\":[");
@@ -189,7 +207,67 @@ public final class Host {
             Sections.append(out, minSection + i, sections[i]);
             any = true;
         }
-        outbox.add(key, out.append("]}").toString());
+        out.append(']');
+        if (!signs.isEmpty()) out.append(",\"n\":[").append(String.join(",", signs.values())).append(']');
+        outbox.add(key, out.append('}').toString());
+    }
+
+    /** What a sign says now: {@code [x,y,z,front,back]}, or null for nothing. */
+    public synchronized void sign(String world, Place at, String says) {
+        Chunk c = chunks.get(new ChunkKey(world, at.x >> 4, at.z >> 4));
+        if (c == null || java.util.Objects.equals(says == null ? c.signs.remove(at) : c.signs.put(at, says), says)) return;
+        outbox.add(null, "{\"t\":\"sign\",\"w\":" + quote(world) + ",\"s\":" + (says != null ? says : "[" + at.x + "," + at.y + "," + at.z + ",0,0]") + "}");
+    }
+
+    /** The last {@link #sign} there, or null. */
+    public synchronized String sign(String world, Place at) {
+        Chunk c = chunks.get(new ChunkKey(world, at.x >> 4, at.z >> 4));
+        return c == null ? null : c.signs.get(at);
+    }
+
+    /**
+     * A player was shown (part of) a map. Several can be looking at the same one, and each is told everything.
+     *
+     * @param colours of the part from x, y that's {@code wide} across, or null if only the markers may have changed
+     * @param icons the markers, or null if they didn't
+     */
+    public synchronized void map(String player, int id, int x, int y, int wide, byte[] colours, JsonArray icons) {
+        Chart m = maps.computeIfAbsent(id, k -> new Chart());
+        boolean first = m.patches == PATCHES && m.viewers.isEmpty();
+        if (colours != null && wide > 0 && x >= 0 && y >= 0 && x + wide <= MAP && y + colours.length / wide <= MAP) {
+            boolean changed = false;
+            for (int i = 0; i < colours.length / wide * wide; i++) {
+                int at = (y + i / wide) * MAP + x + i % wide;
+                changed |= m.colours[at] != colours[i];
+                m.colours[at] = colours[i];
+            }
+            if (changed && ++m.patches > PATCHES) { // whole now and then, so that nobody has to keep all the parts
+                m.patches = 0;
+                patch(id, 0, 0, MAP, m.colours);
+            } else if (changed) patch(id, x, y, wide, colours);
+        }
+        if (first && m.patches == PATCHES) { // nothing on it yet
+            m.patches = 0;
+            patch(id, 0, 0, MAP, m.colours);
+        }
+        if (icons != null && !icons.toString().equals(m.icons)) {
+            m.icons = icons.toString();
+            outbox.add("icons" + id, "{\"t\":\"map\",\"i\":" + id + ",\"c\":" + m.icons + "}");
+        }
+        if (!m.viewers.add(player)) return;
+        JsonObject e = new JsonObject();
+        e.addProperty("i", id);
+        tell(player, "chart", e, false);
+    }
+
+    private void patch(int id, int x, int y, int wide, byte[] colours) {
+        java.util.zip.Deflater d = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED, true);
+        d.setInput(colours);
+        d.finish();
+        byte[] out = new byte[colours.length + 64];
+        int size = d.deflate(out);
+        d.end();
+        outbox.add(null, "{\"t\":\"map\",\"i\":" + id + ",\"at\":[" + x + "," + y + "," + wide + "," + colours.length / wide + "],\"d\":\"" + java.util.Base64.getEncoder().encodeToString(Arrays.copyOf(out, size)) + "\"}");
     }
 
     /** The section with the lowest ground open to the sky. Below it is only caves: Roblox sends those to players who go there. */

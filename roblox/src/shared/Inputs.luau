@@ -20,10 +20,38 @@ function Inputs.text(s: any, most: number): boolean
 	return letters ~= nil and letters <= most and #s <= most * 2 and not string.find(s, "%c") and not string.find(s, "\u{A7}", 1, true)
 end
 
+-- What they wrote on a sign: where, which side, and its four lines, 0 for those that stay as they were
+local function sign(input: any): { any }?
+	if #input ~= 9 then return nil end
+	for i = 2, 4 do
+		if type(input[i]) ~= "number" or not whole(input[i], -3e7, 3e7) then return nil end
+	end
+	if input[5] ~= 0 and input[5] ~= 1 then return nil end
+	for i = 6, 9 do
+		if input[i] ~= 0 and not Inputs.text(input[i], Inputs.LINE) then return nil end
+	end
+	return table.clone(input)
+end
+
+-- What they wrote in a book: its title if it's done or 0, how many pages it has, then those they changed: which, text, ...
+local function book(input: any): { any }?
+	local pages = input[3]
+	if #input < 3 or #input % 2 == 0 or type(pages) ~= "number" or not whole(pages, 0, 100) or #input > 3 + pages * 2 then return nil end
+	if input[2] ~= 0 and not (Inputs.text(input[2], 32) and string.find(input[2], "%S")) then return nil end
+	for i = 4, #input, 2 do
+		local page = input[i + 1]
+		if type(input[i]) ~= "number" or not whole(input[i], 0, pages - 1) or type(page) ~= "string" then return nil end
+		if not Inputs.text((string.gsub(page, "\n", "")), Inputs.PAGE) or #page > Inputs.PAGE * 2 or (utf8.len(page) or math.huge) > Inputs.PAGE then return nil end
+	end
+	return table.clone(input)
+end
+Inputs.LINE, Inputs.PAGE = 45, 800 -- letters; Minecraft has room for no more
+
 -- A clean copy, or nil if anything about it is wrong.
 function Inputs.check(input: any): { any }?
 	if type(input) ~= "table" or type(input[1]) ~= "string" then return nil end
 	local kind = input[1]
+	if kind == "sign" then return sign(input) elseif kind == "book" then return book(input) end
 	local count = COUNT[kind]
 	if not count or #input ~= count + 1 then return nil end
 	local copy: { any } = { kind }
