@@ -18,6 +18,7 @@ local Recipes = require(Shared.Recipes)
 local World = require(Shared.World)
 local Controls = require(script.Parent.Controls)
 local Entities = require(script.Parent.Entities)
+local Figures = require(script.Parent.Figures)
 local Hud = require(script.Parent.Hud)
 local IconSheet = require(script.Parent.IconSheet)
 local Renderer = require(script.Parent.Renderer)
@@ -548,6 +549,7 @@ if painter then
 	icons = IconSheet.new(painter.models, painter.pixels)
 	window.icons = icons
 	entities.icons = icons
+	if data and data.mobs then entities.bodies = Figures.new(painter, data, Renderer.STUDS) end
 end
 Loading.show("Joining the Minecraft server…")
 remote:FireServer("ready")

@@ -10,8 +10,8 @@ other workstation, read books, wear armour, press the buttons in plugins' menus,
 respawn. In creative mode they can fly and have the list of every item. Not there yet: riding (boats, horses),
 elytra, writing books and signs, what signs say, scoreboards and boss bars.
 
-**How it looks and sounds is a placeholder.** Mobs and players are plain boxes, whatever they wear, and the few
-sounds are the ones that come with Roblox.
+**How it looks and sounds is a placeholder.** Mobs and players are plain boxes, whatever they wear, unless
+you add shapes for private testing, and the few sounds are the ones that come with Roblox.
 
 The Roblox side is tested in a pretend Roblox and against a real Paper server, not yet on real devices.
 
@@ -106,8 +106,8 @@ The look is the project's own: every block pattern and item picture is drawn by 
 starts, and none of it is copied from Minecraft.
 
 - `roblox/src/first/Theme.luau` has the colours, fonts, corners and sizes of every screen.
-- `roblox/src/client/Entities.luau`, `build`, makes the boxes for mobs and players. The server already says what they
-  wear, hold and how they stand, for when they get real models.
+- `roblox/src/client/Entities.luau`, `plain`, makes the boxes for mobs and players. `Figures.luau` gives them real,
+  moving bodies instead, with what they wear and hold, if the game has shapes for them (see below).
 - `roblox/src/client/Sounds.luau` has one table with the sound files and one that says which Minecraft sound uses which.
 - `roblox/src/shared/Art.luau` draws the blocks, and `ItemArt.luau` the items. Anything new in Minecraft
   gets a plain pattern, or a little parcel, until it has a drawing.
@@ -129,6 +129,17 @@ or commit files with them in it.**
 Tested with [Faithful 64x](https://faithfulpack.net), which covers every block and item. Its
 [license](https://faithfulpack.net/license) is relaxed about private projects. For anything public it asks for credit
 and a link, and doesn't allow using it as a substitute where Minecraft's own textures wouldn't be allowed.
+
+Mobs and players can have Minecraft's shapes and movements in private tests too. `scripts/Mobs.java` reads them out of
+your own copy of the game, without opening it (the class path is the client jar, `icu4j`, and the `libraries` of a
+Paper server; it takes about 15 seconds):
+
+```
+java -cp "<class path>" scripts/Mobs.java mobs.json
+python3 scripts/textures.py --mobs mobs.json <minecraft 26.3 client jar or folder> [resource pack ...]
+```
+
+**`mobs.json` and what's made with it belong to Mojang as well: the same goes for them.**
 
 ## Publish it
 
@@ -165,6 +176,7 @@ this project doesn't check. Use it privately for testing until that's settled.
 ./gradlew test                                   # the plugin's core
 lune run roblox/tests/unit                       # the game's shared code
 rojo build -o Farlands.rbxlx && lune run roblox/tests/client Farlands.rbxlx   # the player's side, in a pretend Roblox
+lune run roblox/tests/client Farlands.rbxlx - toys    # the same with made-up mob shapes
 lune run roblox/tests/server Farlands.rbxlx      # the Roblox server's side, with a stand-in for the plugin
 lune run roblox/tests/play <url> <secret> <first user id> <players> <seconds>   # against a running server
 scripts/e2e.sh <folder of a test server>         # the whole game, with a Java player watching

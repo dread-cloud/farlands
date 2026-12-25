@@ -5,7 +5,9 @@ local Bag = require("../src/shared/Bag")
 local Bridge = require("../src/shared/Bridge")
 local Inputs = require("../src/shared/Inputs")
 local Icons = require("../src/shared/Icons")
+local Inflate = require("../src/shared/Inflate")
 local Mesher = require("../src/shared/Mesher")
+local Mobs = require("../src/shared/Mobs")
 local Models = require("../src/shared/Models")
 local Physics = require("../src/shared/Physics")
 local Pixels = require("../src/shared/Pixels")
@@ -17,6 +19,7 @@ local Words = require("../src/shared/Words")
 local World = require("../src/shared/World")
 
 local serde = require("@lune/serde")
+local toys = require("./toys") :: any
 
 local passed = 0
 local function check(name: string, ok: any, detail: any?)
@@ -563,6 +566,58 @@ check("tries again after an error", words:id("later") ~= first and words.texts[f
 for _, name in { "stone", "oak_planks", "grass_block", "lava", "something_new" } do
 	local style = Art.style(look(name), {})
 	check("paints " .. name, #style.face == 6 and Art.paint(style.face[1]) ~= nil)
+end
+
+-- Compressed data, and mobs
+local function pack(what: string, name: string)
+	local packed = serde.compress("zlib", what) -- deflate with 2 bytes before it and 4 after
+	local out = Inflate(buffer.fromstring(string.sub(packed, 3, -5)), #what)
+	check("unpacks " .. name, buffer.tostring(out) == what)
+end
+local noise = {}
+local seed = 7
+for i = 1, 40000 do
+	seed = (seed * 1103515245 + 12345) % 2147483648
+	noise[i] = string.char(seed // 65536 % 256)
+end
+pack("a", "one letter")
+pack(string.rep("a", 5000), "a run")
+pack(string.rep("Minecraft, but round. ", 900), "words")
+pack(table.concat(noise), "what can't be made smaller")
+pack(table.concat(noise, "ab", 1, 9000), "a mix")
+check("knows when it's cut off", not pcall(Inflate, buffer.fromstring(string.sub(serde.compress("zlib", string.rep("abcdefg hij", 50)), 3, 12)), 550))
+
+local kinds = toys.mobs.kinds
+check("finds a model", Mobs.name(kinds, "cow", {}) == "cow" and Mobs.name(kinds, "cow", { b = 1 }) == "cow_baby" and Mobs.name(kinds, "tnt", {}) == nil)
+check("babies without their own", Mobs.name(kinds, "wolf", { b = 1 }) == "wolf")
+check("sitting", Mobs.name(kinds, "wolf", { p = 4 }) == "wolf!sit" and Mobs.name(kinds, "cow", { p = 4 }) == "cow")
+check("players", Mobs.name(kinds, "player", { k = { "zuri", "slim" } }) == "player_slim" and Mobs.name(kinds, "mannequin", {}) == "player_wide")
+local function on(list: { string }, l: any): string
+	local out = {}
+	for _, layer in Mobs.layers(list, l, toys.textures) do table.insert(out, `{string.gsub(layer.texture, "entity/toy/", "")}{if layer.tint then string.format("#%06X", layer.tint) else ""}`) end
+	return table.concat(out, " ")
+end
+local wolf = { "entity/toy/{1:plain}", "entity/toy/collar|c" }
+check("kinds and dyes", on(wolf, {}) == "plain" and on(wolf, { k = { "snow" } }) == "snow" and on(wolf, { k = { "" }, c = 14 }) == "plain collar#B02E26", on(wolf, { k = { "" }, c = 14 }))
+check("textures that aren't there", on(wolf, { k = { "nope" } }) == "")
+check("wool", on({ "entity/toy/wool|c0|z" }, {}) == "wool#F9FFFE" and on({ "entity/toy/wool|c0|z" }, { z = 1 }) == "" and on({ "entity/toy/wool|c1" }, { c = 0 }) == "")
+check("words with a line", on({ "entity/toy{_1}", "entity/toy/{1_}collar" }, { k = {} }) == "collar")
+check("what it wears", #Mobs.pieces(kinds.zombie, "zombie", { w = { helmet = { "iron_helmet", 0 } } }) == 4 and #Mobs.pieces(kinds.zombie, "zombie", { w = { helmet = { "carved_pumpkin", 0 } } }) == 3)
+check("only that if it can't be seen", #Mobs.pieces(kinds.zombie, "zombie", { h = 1, w = { helmet = { "iron_helmet", 0 } } }) == 1)
+local leather = Mobs.pieces(kinds.zombie, "zombie", { w = { boots = { "leather_boots", 0 }, leggings = { "golden_leggings", 0 } } })
+check("leather and gold", leather[4].textures[1] == "entity/equipment/humanoid_leggings/gold" and leather[5].textures[1] == "entity/equipment/humanoid/leather|A06540" and #leather[5].textures == 2, leather[4].textures[1])
+local painted = Mobs.paint(toys.textures, Mobs.layers(wolf, { c = 14 }, toys.textures), function() end)
+check("paints over", buffer.readu8(painted.data, 0) == 0xB0 and buffer.readu8(painted.data, 2) == 0x26 and painted.width == 2)
+local picture = buffer.create(8 * 8 * 4)
+for y = 2, 5 do for x = 2, 5 do buffer.writeu32(picture, (y * 8 + x) * 4, 0xFFFFFFFF) end end
+local slab = Mobs.slab(picture, 8)
+check("a square has a front, a back and four edges", #slab.at == 6 * 12 and #slab.uv == 6 * 8, #slab.at / 12)
+for n = 0, #slab.at / 12 - 1 do -- all of them face outward
+	local a = n * 12
+	local function side(i: number, j: number): { number } return { slab.at[a + j * 3 + 1] - slab.at[a + i * 3 + 1], slab.at[a + j * 3 + 2] - slab.at[a + i * 3 + 2], slab.at[a + j * 3 + 3] - slab.at[a + i * 3 + 3] } end
+	local p, q = side(0, 1), side(1, 2)
+	local out = (p[2] * q[3] - p[3] * q[2]) * slab.at[a + 1] + (p[3] * q[1] - p[1] * q[3]) * slab.at[a + 2] + (p[1] * q[2] - p[2] * q[1]) * slab.at[a + 3]
+	check("faces outward", out > 0, n)
 end
 
 print(`{passed} checks passed`)

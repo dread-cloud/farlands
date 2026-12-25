@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""scripts/textures.py <minecraft> [pack ...]: gives the Roblox game textures and block shapes.
+"""scripts/textures.py [--mobs mobs.json] <minecraft> [pack ...]: gives the Roblox game textures and block shapes.
 
 <minecraft> is your own copy of the game: the client .jar (.minecraft/versions/26.3/26.3.jar), or a folder
 with assets/minecraft in it. Each pack after it (a .zip or folder) replaces what it changes, like in Minecraft.
+With --mobs, mobs get their shapes too: scripts/Mobs.java writes that file.
 Writes roblox/assets, which git ignores: those files belong to whoever made them, so they're for your own
 private testing and must not be published or committed. Without them the game draws plain colours.
 Needs Python 3 with Pillow (pip install pillow).
 """
-import base64, io, json, os, shutil, sys, zipfile
+import base64, io, json, os, re, shutil, sys, zipfile, zlib
 from PIL import Image
 
 DIRS = ("down", "up", "north", "south", "west", "east")  # numbered as in docs/protocol.md
@@ -16,7 +17,7 @@ PART = 180_000  # Studio can't open scripts of 200,000 characters or more
 
 def read(source):
     """Every file under assets/minecraft in a folder, .zip or .jar, by its path from there."""
-    wanted = ("blockstates/", "models/", "items/", "textures/block/", "textures/item/", "textures/entity/chest/")
+    wanted = ("blockstates/", "models/", "items/", "textures/block/", "textures/item/", "textures/entity/")
     files = {}
     if os.path.isdir(source):
         root = os.path.join(source, "assets", "minecraft")
@@ -77,7 +78,8 @@ class Builder:
         return name if self.textures[name] else None
 
     def pixels(self, name):
-        """[width, height, kind, colours, base64 of the colours and then a number per pixel].
+        """[width, height, kind, colours, base64 of the colours and then a number per pixel, length].
+        If there's a length, those bytes are compressed (raw deflate) and that's how many there are.
         Kind: 0 no holes, 1 holes, 2 see-through. Up to 16 colours takes half a byte per pixel."""
         data = self.files.get(f"textures/{name}.png")
         if data is None:
@@ -86,7 +88,7 @@ class Builder:
         w, h = image.size
         if f"textures/{name}.png.mcmeta" in self.files and h > w:
             image, h = image.crop((0, 0, w, w)), w  # animated: the first picture
-        if max(w, h) > 128:
+        if max(w, h) > 128 and not name.startswith("entity/"):
             image = image.resize((min(w, 128), min(h, 128)), Image.NEAREST)
             w, h = image.size
         def every(i):
@@ -105,7 +107,26 @@ class Builder:
             out += bytes(a * 16 + b for a, b in zip(indices[::2], indices[1::2]))
         else:
             out += bytes(number[p] for p in found)
+        squeeze = zlib.compressobj(9, zlib.DEFLATED, -15)
+        small = squeeze.compress(bytes(out)) + squeeze.flush()
+        if len(small) < len(out) * 0.8:
+            return [w, h, kind, len(colours), base64.b64encode(small).decode(), len(out)]
         return [w, h, kind, len(colours), base64.b64encode(bytes(out)).decode()]
+
+    def mobs(self, path):
+        """The shapes from scripts/Mobs.java, and every texture they can have: names there have gaps like {1:red}."""
+        with open(path, encoding="utf-8") as f:
+            found = json.load(f)
+        wanted = {t.split("|")[0] for kind in found["kinds"].values() for part in kind["s"] for t in part[2]}
+        wanted |= {"entity/equipment/%s/{1}" % d for d in ("humanoid", "humanoid_baby", "humanoid_leggings", "horse_body", "llama_body", "nautilus_body", "wolf_body")}
+        wanted.add("entity/equipment/{1}_saddle/saddle")
+        shapes = [re.compile("textures/(" + "".join(".*" if p.startswith("{") else re.escape(p) for p in re.split(r"(\{[^}]*\})", w)) + r")\.png$") for w in wanted]
+        for file in sorted(self.files):
+            for s in shapes:
+                if m := s.match(file):
+                    self.texture(m[1], {})
+                    break
+        return found
 
     def shape(self, name):
         """The number of a model in self.models: {p: its particle texture, e: its boxes}. A box is
@@ -191,8 +212,21 @@ class Builder:
             return [{k: str(v).lower().split("|") for k, v in when.items()}]
         return {"m": [[tests(part.get("when")), self.choices(part["apply"])] for part in s["multipart"]]}
 
+    def grip(self, name):
+        """How it's held: [3 turns, 3 moves in 1/16 block, size], left out if it's the usual way."""
+        name = short(name)
+        while path := self.files.get(f"models/{name}.json"):
+            m = json.loads(path.decode("utf-8-sig"))
+            if d := m.get("display", {}).get("thirdperson_righthand"):
+                made = [*d.get("rotation", [0, 0, 0]), *d.get("translation", [0, 0, 0]), d.get("scale", [1])[0]]
+                return None if made == [0, 0, 0, 0, 3, 1, 0.55] else made
+            if "parent" not in m:
+                break
+            name = short(m["parent"])
+        return None
+
     def item(self, name):
-        """{l: [textures on top of each other], t: [tints]} for a flat item, {b: model} for a block."""
+        """{l: [textures on top of each other], t: [tints], h: how it's held} for a flat item, {b: model} for a block."""
         def first(m):
             if not isinstance(m, dict):
                 return None
@@ -213,23 +247,28 @@ class Builder:
         textures, elements, _ = self.model(m["model"])
         layers = [t for t in (self.texture(f"#layer{i}", textures) for i in range(5)) if t]
         if layers and not elements:
+            grip = self.grip(m["model"])
             tints = [t.get("value", t.get("default", -1)) if isinstance(t.get("value", t.get("default", -1)), int) else -1 for t in m.get("tints", [])]
-            return {"l": layers, "t": [t & 0xFFFFFF if t != -1 else -1 for t in tints]}
+            return {"l": layers, "t": [t & 0xFFFFFF if t != -1 else -1 for t in tints], **({"h": grip} if grip else {})}
         return {"b": self.shape(m["model"])} if elements or short(m["model"]) in self.numbers and self.models[self.numbers[short(m["model"])] - 1]["e"] else None
 
 
 def main():
-    if len(sys.argv) < 2:
+    sources, mobs = sys.argv[1:], None
+    if sources[:1] == ["--mobs"]:
+        mobs, sources = sources[1], sources[2:]
+    if not sources:
         sys.exit(__doc__)
     files = {}
-    for source in sys.argv[1:]:
+    for source in sources:
         files.update(read(source))
     b = Builder(files)
     names = lambda folder: sorted(f[len(folder) + 1:-5] for f in files if f.startswith(folder + "/") and f.endswith(".json"))
     blocks = {n: b.block(n) for n in names("blockstates")}
     items = {n: i for n in names("items") if (i := b.item(n))}
     b.texture("block/water_still", {}), b.texture("block/lava_still", {})
-    data = json.dumps({"textures": {k: v for k, v in b.textures.items() if v}, "models": b.models, "blocks": blocks, "items": items}, separators=(",", ":"))
+    shapes = b.mobs(mobs) if mobs else None
+    data = json.dumps({**({"mobs": shapes} if shapes else {}), "textures": {k: v for k, v in b.textures.items() if v}, "models": b.models, "blocks": blocks, "items": items}, separators=(",", ":"))
     data = data.replace(".0,", ",").replace(".0]", "]")
 
     out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "roblox", "assets")

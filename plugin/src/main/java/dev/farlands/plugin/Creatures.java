@@ -39,8 +39,11 @@ final class Creatures {
         boolean baby;
         int size = 1;
         int[] riders = {};
+        final Map<String, Object> known = new HashMap<>(); // for Kinds
+        final boolean headed;
 
-        Seen(String type, Host.Spot at) {
+        Seen(String type, Host.Spot at, boolean headed) {
+            this.headed = headed;
             this.type = type;
             this.at = at;
         }
@@ -88,7 +91,10 @@ final class Creatures {
                 else for (var step : p.getSteps()) moved(p.getEntityId(), step.moveX(), step.moveY(), step.moveZ(), p.getYaw(), p.getPitch());
             }
             case ClientboundMoveEntityRotPacket p -> moved(p.getEntityId(), 0, 0, 0, p.getYaw(), p.getPitch());
-            case ClientboundRotateHeadPacket p -> moved(p.getEntityId(), 0, 0, 0, p.getHeadYaw(), null);
+            case ClientboundRotateHeadPacket p -> {
+                Seen s = seen.get(p.getEntityId());
+                if (s != null) move(p.getEntityId(), s, new Host.Spot(s.at.x(), s.at.y(), s.at.z(), p.getHeadYaw(), s.at.pitch()));
+            }
             case ClientboundEntityPositionSyncPacket p -> {
                 Vector3d at = p.getEndPosition() != null ? p.getEndPosition()
                         : p.getSteps() != null && !p.getSteps().isEmpty() ? p.getSteps().getLast().position() : null;
@@ -98,9 +104,10 @@ final class Creatures {
                 if (p.getRelatives().isEmpty()) placed(p.getId(), p.getPosition(), p.getYRot(), p.getXRot());
             }
             case ClientboundAddEntityPacket p -> {
-                Host.Spot at = new Host.Spot(p.getX(), p.getY(), p.getZ(), p.getHeadYaw(), p.getPitch());
                 String type = p.getType().name().toLowerCase(Locale.ROOT);
-                Seen s = new Seen(type, at);
+                boolean headed = blocks.alive(type);
+                Host.Spot at = new Host.Spot(p.getX(), p.getY(), p.getZ(), headed ? p.getHeadYaw() : p.getYaw(), p.getPitch());
+                Seen s = new Seen(type, at, headed);
                 seen.put(p.getEntityId(), s);
                 float[] size = blocks.size(type);
                 UUID uuid = p.getUuid();
@@ -108,6 +115,9 @@ final class Creatures {
                 host.spawn(id, world, p.getEntityId(), type, names.get(uuid), user, size[0], size[1], at);
                 if (p.getData() instanceof FallingBlockData falling) {
                     block(s, falling.getId());
+                    host.look(id, p.getEntityId(), s.look);
+                } else if (type.equals("player") && uuid != null) {
+                    s.look.add("k", Kinds.skin(uuid));
                     host.look(id, p.getEntityId(), s.look);
                 }
             }
@@ -153,6 +163,7 @@ final class Creatures {
             case ClientboundDamageEventPacket p -> host.act(id, p.getEntityId(), 2);
             case ClientboundEntityEventPacket p -> {
                 if (p.getEvent() == EntityEvent.LIVING_DEATH) host.act(id, p.getEntityId(), 3);
+                else if (p.getEvent() == EntityEvent.ATTACK) host.act(id, p.getEntityId(), 1); // golems, ravagers and hoglins
             }
             case ClientboundTakeItemEntityPacket p -> { // Minecraft's own players make this sound themselves
                 Host.Spot at = at(p.getCollectedEntityId());
@@ -163,6 +174,8 @@ final class Creatures {
                 for (int r : p.getPassengerIds()) mine |= r == me;
                 Seen s = seen.get(p.getEntityId());
                 if (s != null) {
+                    for (int r : s.riders) seat(r, false);
+                    for (int r : p.getPassengerIds()) seat(r, true);
                     s.riders = p.getPassengerIds();
                     carry(s);
                 }
@@ -193,7 +206,15 @@ final class Creatures {
         return base * (1 + more) * times;
     }
 
+    private void seat(int rider, boolean on) {
+        Seen r = seen.get(rider);
+        if (r == null) return;
+        Kinds.sit(r.look, on);
+        host.look(id, rider, r.look);
+    }
+
     private void data(Seen s, int n, Object value) {
+        if (blocks.kinds.read(s.type, s.known, n, value, s.look)) return;
         if (n == blocks.flags && value instanceof Byte b) flag(s.look, "h", (b & 0x20) != 0); // can't be seen
         else if (n == blocks.name && value instanceof Optional<?> o) name(s, o.orElse(null));
         else if (n == blocks.name && (value == null || value instanceof Component)) name(s, value);
@@ -267,12 +288,12 @@ final class Creatures {
         Seen s = seen.get(entity);
         if (s == null) return;
         Host.Spot o = s.at;
-        move(entity, s, new Host.Spot(o.x() + dx, o.y() + dy, o.z() + dz, yaw == null ? o.yaw() : yaw, pitch == null ? o.pitch() : pitch));
+        move(entity, s, new Host.Spot(o.x() + dx, o.y() + dy, o.z() + dz, yaw == null || s.headed ? o.yaw() : yaw, pitch == null ? o.pitch() : pitch));
     }
 
     private void placed(int entity, Vector3d at, float yaw, float pitch) {
         Seen s = seen.get(entity);
-        if (s != null) move(entity, s, new Host.Spot(at.getX(), at.getY(), at.getZ(), yaw, pitch));
+        if (s != null) move(entity, s, new Host.Spot(at.getX(), at.getY(), at.getZ(), s.headed ? s.at.yaw() : yaw, pitch));
     }
 
     private void move(int entity, Seen s, Host.Spot to) {

@@ -57,6 +57,8 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 - An item can get a new name once a minute, because Roblox allows players to write to others only that often
   outside its chat.
 - Shulker boxes, banners and signs are plain boxes, chest lids don't open, and mobs and players are boxes too.
+- With shapes added for private tests, elytra, capes, shields, tridents in a hand, blocks and heads worn on the head, armour
+  trims and dyed armour don't show, and all Java players have one of Minecraft's own skins.
 - Minecraft doesn't tell players when a trade sells out. It shows as soon as it's paid for and gives nothing.
 
 ## Next

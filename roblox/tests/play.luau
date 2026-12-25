@@ -278,7 +278,7 @@ elseif count == 1 then
 	console(`give {mc} wheat 64`)
 	local villager: number? = nil
 	wait("sees a villager", 5, function()
-		for id, e in me.entities do if e.k == "villager" and not me.gone[id] then villager = id end end
+		for id, e in me.entities do if e.k == "villager" and not me.gone[id] and me.looks[id] and me.looks[id].k and me.looks[id].k[1] == "plains" then villager = id end end
 		return villager and total("wheat") == 64
 	end)
 	push(me, { "interact", villager })
@@ -428,6 +428,22 @@ elseif count == 1 then
 	wait("a red lamb", 5, looks("sheep", function(l) return l.b == 1 and l.c == 14 and l.s == 0.5 end))
 	wait("a floating name", 5, looks("armor_stand", function(l) return l.h == 1 and l.v == 1 and l.n == "Shop" end))
 	wait("diamonds on the ground", 5, looks("item", function(l) return l.i and l.i[1] == "diamond" end))
+	-- Which kind they are: the words Minecraft's own textures go by
+	local kinds: { { any } } = {
+		{ "cow", 'variant:"minecraft:warm"', "warm" }, { "pig", 'variant:"minecraft:cold"', "cold" }, { "horse", "Variant:770", "chestnut/whitedots" }, { "axolotl", "Variant:3", "cyan" },
+		{ "wolf", 'variant:"minecraft:ashen",Owner:[I;1,2,3,4],CollarColor:11b', "ashen/tame", function(l) return l.c == 11 end }, { "cat", 'variant:"minecraft:calico"', "calico", function(l) return l.c == nil end },
+		{ "villager", 'VillagerData:{profession:"minecraft:farmer",level:3,type:"minecraft:desert"}', "desert/farmer/gold" }, { "tropical_fish", "Variant:184615425", "b/3/1/11" },
+		{ "fox", 'Type:"snow",Sitting:1b', "snow", function(l) return l.p == 4 end }, { "parrot", "Variant:2", "green" }, { "rabbit", "RabbitType:3", "white_splotched" }, { "llama", "Variant:3", "gray" },
+		{ "mooshroom", 'Type:"brown"', "brown" }, { "panda", 'MainGene:"brown",HiddenGene:"brown"', "brown" }, { "frog", 'variant:"minecraft:cold"', "cold" },
+		{ "copper_golem", 'weather_state:"oxidized"', "oxidized" }, { "bee", "HasNectar:1b", "/nectar" }, { "pufferfish", "PuffState:2", "2" }, { "salmon", 'type:"large"', "large" },
+	}
+	for i, k in kinds do console(`summon {k[1]} {ox - 3.5 + i % 5} -60 {6.5 + i // 5} \{NoAI:1b,Silent:1b,Tags:["kinds"],{k[2]}\}`) end
+	for _, k in kinds do
+		wait(`a {k[1]} of its kind`, 5, looks(k[1], function(l) return l.k and table.concat(l.k, "/") == k[3] and (not k[4] or k[4](l)) end))
+	end
+	local first = looks("villager", function(l) return l.k and l.k[1] == "desert" end)() :: any
+	console("kill @e[tag=kinds]")
+	wait("and they're gone again", 5, function() return me.gone[first] end)
 	local dressed = looks("villager", function(l) return l.w and l.w.helmet and l.w.helmet[1] == "iron_helmet" and l.w.main_hand and l.w.main_hand[1] == "iron_sword" end)
 	wait("what a villager wears and holds", 5, dressed)
 	local dresser = dressed()

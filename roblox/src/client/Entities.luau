@@ -1,26 +1,30 @@
 --!strict
--- Other players and mobs. For now plain boxes in the right size and colour, gliding between updates: how they'll look
--- isn't decided. Everything else about them is here (names, babies, hurt, invisible, dropped items), so a real model
--- only has to replace `build`. The server also says what they hold and wear (`look.w`), which boxes don't show.
+-- Other players and mobs, gliding between updates. Figures makes their bodies if the game has shapes for them;
+-- otherwise, and for what it doesn't know, they're plain boxes in the right size and colour, which don't show what they
+-- hold and wear (`look.w`).
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Aim = require(Shared.Aim)
+local Mobs = require(Shared.Mobs)
 local Icons = require(Shared.Icons)
 local World = require(Shared.World)
+local Figures = require(script.Parent.Figures)
 local IconSheet = require(script.Parent.IconSheet)
 local Renderer = require(script.Parent.Renderer)
 local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("Theme")) :: any
 local STUDS = Renderer.STUDS
 
 -- See docs/protocol.md, `look`
-type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any }
+type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number? }
 type Figure = {
 	kind: string, model: Model, at: { number }, to: { number }, width: number, height: number, -- as Minecraft gives them
 	wide: number, tall: number, -- with its size taken into account
 	solid: boolean, word: number?, label: TextLabel?, user: number?, look: Look,
 	parts: { [BasePart]: Color3 }, red: number?, dead: number?, swung: number?, walked: number,
+	body: Figures.Body?, order: {}?, -- which one it's waiting for: a new one means it no longer wants the old
+	age: number, stride: number, speed: number, facing: number, -- see Figures.Pose; `facing` is where its body faces, `at` its head
 }
 local Entities = {}
 Entities.__index = Entities
@@ -34,8 +38,6 @@ local COLOURS: { [string]: Color3 } = {
 	item = Color3.fromRGB(250, 215, 100), experience_orb = Color3.fromRGB(150, 230, 60), arrow = Color3.fromRGB(150, 130, 100), boat = Color3.fromRGB(150, 115, 65),
 }
 local OTHER = Color3.fromRGB(150, 150, 160)
--- Dyes, in Minecraft's order, for sheep
-local WOOL = { [0] = 0xEDEBE4, 0xE5812B, 0xBE4DB4, 0x5AADD6, 0xF0C53A, 0x7FBF2E, 0xEE9CB4, 0x4A5055, 0x9B9C94, 0x2A8C93, 0x7D3BAF, 0x3B49A5, 0x7B5130, 0x5D7B24, 0xA93129, 0x23232A }
 local UNTOUCHABLE: { [string]: boolean } = {}
 for _, kind in { "item", "experience_orb", "arrow", "spectral_arrow", "trident", "falling_block", "lightning_bolt", "text_display", "item_display", "block_display", "marker", "area_effect_cloud", "evoker_fangs", "snowball", "egg", "ender_pearl",
 	"eye_of_ender", "experience_bottle", "splash_potion", "lingering_potion", "small_fireball", "fishing_bobber", "firework_rocket", "llama_spit", "wind_charge", "breeze_wind_charge", "ominous_item_spawner" } do UNTOUCHABLE[kind] = true end
@@ -45,7 +47,7 @@ for _, kind in { "item", "item_display", "snowball", "egg", "ender_pearl", "eye_
 
 -- `words`: names, by number, once they've been checked. `stepped`: someone else's footstep.
 function Entities.new(renderer: Renderer.Renderer, words: { [number]: string }, looks: { [number]: World.Look }, stepped: ({ number }) -> ())
-	return setmetatable({ renderer = renderer, words = words, looks = looks, stepped = stepped, icons = nil :: IconSheet.IconSheet?, figures = {} :: { [number]: Figure }, me = -1 }, Entities)
+	return setmetatable({ renderer = renderer, words = words, looks = looks, stepped = stepped, icons = nil :: IconSheet.IconSheet?, bodies = nil :: Figures.Figures?, moving = {} :: { BasePart }, places = {} :: { CFrame }, turn = 0, figures = {} :: { [number]: Figure }, me = -1 }, Entities)
 end
 export type Entities = typeof(Entities.new(nil :: any, nil :: any, nil :: any, nil :: any))
 
@@ -67,13 +69,73 @@ local function box(f: Figure, size: Vector3, y: number, color: Color3): Part
 	return part
 end
 
+local function undress(self: Entities, f: Figure)
+	f.order = nil
+	if f.body and self.bodies then self.bodies:drop(f.body) end
+	f.body = nil
+end
+
+local function plain(self: Entities, f: Figure)
+	local look = f.look
+	local size = look.s or 1
+	if f.kind == "player" or f.kind == "mannequin" then
+		box(f, Vector3.new(0.5, 0.7, 0.25) * size, 0.35 * size, Color3.fromRGB(70, 74, 88))
+		box(f, Vector3.new(0.6, 0.7, 0.3) * size, 1.05 * size, Color3.fromRGB(240, 150, 60))
+		box(f, Vector3.new(0.45, 0.4, 0.45) * size, 1.6 * size, Color3.fromRGB(235, 190, 150))
+		return
+	end
+	local colour = COLOURS[f.kind] or OTHER
+	if f.kind == "sheep" and not look.z then colour = rgb(Mobs.DYES[look.c or 0]) end
+	local block = look.i and self.looks[look.i[2]]
+	if block then colour = rgb(block.color) end
+	box(f, Vector3.new(f.wide, f.tall, f.wide), f.tall / 2, colour)
+end
+
+-- Gets it a real body, if there is one for it. The old one stays until then.
+local function dress(self: Entities, f: Figure): boolean
+	local bodies, look = self.bodies, f.look
+	if not bodies then return false end
+	local token = {}
+	local function wanted(): boolean return f.order == token end
+	local function done(body: Figures.Body?)
+		undress(self, f)
+		f.body = body
+		if body then
+			if f.red then bodies:tint(body, Theme.bad) end
+			for _, p in body.parts do p.Parent = f.model end
+		elseif not look.h then
+			plain(self, f)
+			if f.model.PrimaryPart then f.model:PivotTo(f.model.PrimaryPart.CFrame) end
+		end
+	end
+	local name = bodies:name(f.kind, look)
+	if name then
+		if look.h and not look.w then return false end
+		f.order = token
+		bodies:dress(name, f.kind, look, self.looks, wanted, done)
+	elseif (f.kind == "falling_block" and look.i) or f.kind == "tnt" then
+		f.order = token
+		bodies:block(f.kind, look.i and self.looks[look.i[2]], look.s or 1, wanted, done)
+	else
+		return false
+	end
+	return true
+end
+
 -- The figure as it looks now. The model's own part is at its feet, and everything turns around that.
 local function build(self: Entities, f: Figure)
 	local look = f.look
 	local size = look.s or 1
 	f.wide, f.tall = f.width * size, f.height * size
 	f.parts = {}
-	f.model:ClearAllChildren()
+	local keep: { [Instance]: boolean } = {}
+	local dressed = not UNSEEN[f.kind] and dress(self, f)
+	if not dressed then undress(self, f) end
+	if f.body then for _, p in f.body.parts do keep[p] = true end end
+	local before = if f.model.PrimaryPart then f.model.PrimaryPart.CFrame else nil
+	for _, child in f.model:GetChildren() do
+		if not keep[child] then child:Destroy() end
+	end
 	local feet = Instance.new("Part")
 	feet.Size = Vector3.one * 0.1
 	feet.Transparency = 1
@@ -81,15 +143,12 @@ local function build(self: Entities, f: Figure)
 	feet.CanCollide = false
 	feet.CanQuery = false
 	feet.CanTouch = false
+	if before then feet.CFrame = before end
 	feet.Parent = f.model
 	f.model.PrimaryPart = feet
 	local item = look.i
-	if look.h or UNSEEN[f.kind] then
-		-- nothing to see but maybe a name
-	elseif f.kind == "player" or f.kind == "mannequin" then
-		box(f, Vector3.new(0.5, 0.7, 0.25) * size, 0.35 * size, Color3.fromRGB(70, 74, 88))
-		box(f, Vector3.new(0.6, 0.7, 0.3) * size, 1.05 * size, Color3.fromRGB(240, 150, 60))
-		box(f, Vector3.new(0.45, 0.4, 0.45) * size, 1.6 * size, Color3.fromRGB(235, 190, 150))
+	if look.h or UNSEEN[f.kind] or dressed then
+		-- nothing to see but maybe a name, or its body is on its way
 	elseif item and PICTURED[f.kind] and self.icons then
 		local gui = Instance.new("BillboardGui")
 		gui.Size = UDim2.fromScale(0.45 * STUDS, 0.45 * STUDS)
@@ -105,11 +164,7 @@ local function build(self: Entities, f: Figure)
 		gui.Parent = f.model
 		self.icons:show({ icon = icon, wants = item[1] }, item[1], self.looks[item[2]])
 	else
-		local colour = COLOURS[f.kind] or OTHER
-		if f.kind == "sheep" and not look.z then colour = rgb(WOOL[look.c or 0]) end
-		local block = item and self.looks[item[2]]
-		if block then colour = rgb(block.color) end
-		box(f, Vector3.new(f.wide, f.tall, f.wide), f.tall / 2, colour)
+		plain(self, f)
 	end
 	-- Players are always named; anything else if it has been given a name to show
 	f.label = nil
@@ -141,16 +196,24 @@ function Entities.spawn(self: Entities, e: any)
 	local f: Figure = {
 		kind = e.k, model = Instance.new("Model"), at = table.clone(e.at), to = e.at, width = e.wide or 0.6, height = e.tall or 1.8, wide = 0, tall = 0,
 		solid = not UNTOUCHABLE[e.k], word = e.n, label = nil, user = e.u, look = {}, parts = {}, red = nil, dead = nil, swung = nil, walked = 0,
+		body = nil, order = nil, age = math.random() * 1000, stride = 0, speed = 0, facing = e.at[4],
 	}
 	build(self, f)
 	f.model.Parent = self.renderer.folder
 	self.figures[e.e] = f
 end
 
+local SLOTS = { "main_hand", "off_hand", "helmet", "chestplate", "leggings", "boots", "body", "saddle" }
+
 -- What changes often (its name) doesn't need it built again
 local function shape(l: Look): string
 	local i = l.i
-	return `{l.h} {l.s} {l.c} {l.z} {l.v} {l.n ~= nil} {i and i[1]} {i and i[2]}`
+	local all = { `{l.h} {l.s} {l.c} {l.z} {l.v} {l.b} {l.a} {l.p == 4} {l.p == 1} {l.n ~= nil} {i and i[1]} {i and i[2]}`, table.concat(l.k or {}, "/") }
+	for _, slot in SLOTS do
+		local worn = l.w and l.w[slot]
+		table.insert(all, if worn then `{worn[1]} {worn[2]}` else "")
+	end
+	return table.concat(all, ",")
 end
 
 function Entities.look(self: Entities, id: number, look: Look)
@@ -170,6 +233,7 @@ function Entities.act(self: Entities, id: number, what: number)
 	elseif what == 2 then
 		f.red = now + 0.3
 		for part in f.parts do part.Color = Theme.bad end
+		if f.body and self.bodies then self.bodies:tint(f.body, Theme.bad) end
 	else f.dead = now end
 end
 
@@ -194,6 +258,7 @@ function Entities.despawn(self: Entities, id: number)
 	local f = self.figures[id]
 	if f then
 		self.figures[id] = nil
+		undress(self, f)
 		f.model:Destroy()
 	end
 end
@@ -216,20 +281,54 @@ function Entities.clear(self: Entities)
 	end
 end
 
+local function between(from: number, to: number): number return (to - from + 180) % 360 - 180 end
+
+-- Its legs and body, the way Minecraft works them out: they follow where it goes, and its head can only turn so far
+local function stride(f: Figure, body: Figures.Body, dx: number, dz: number, dt: number)
+	local ticks = math.max(dt * 20, 0.001)
+	local far = math.sqrt(dx * dx + dz * dz) / ticks
+	f.age += ticks
+	local rides = f.look.p == 4 or f.dead ~= nil
+	f.speed += ((if rides then 0 else math.min(far * 4, 1)) - f.speed) * (1 - 0.6 ^ ticks)
+	f.stride += f.speed * ticks * (if f.look.b then 3 else 1)
+	if not body.rig.heads then
+		f.facing = f.at[4]
+		return
+	end
+	local ease = 1 - 0.7 ^ ticks
+	if far > 0.02 and not rides then
+		local way = math.deg(math.atan2(-dx, dz))
+		if math.abs(between(way, f.at[4])) > 95 then way += 180 end -- it walks backwards
+		f.facing += between(f.facing, way) * ease
+	elseif f.kind ~= "player" then
+		f.facing += between(f.facing, f.at[4]) * ease * 0.3
+	end
+	local turned = between(f.facing, f.at[4])
+	f.facing += turned - math.clamp(turned, -50, 50)
+end
+
 function Entities.step(self: Entities, dt: number)
 	local part, now = 1 - math.exp(-dt * 12), os.clock()
-	for _, f in self.figures do
+	local bodies, moving, places = self.bodies, self.moving, self.places
+	table.clear(moving)
+	table.clear(places)
+	if bodies then bodies:step() end
+	self.turn += 1
+	local eye = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or Vector3.zero
+	for id, f in self.figures do
 		local at, to = f.at, f.to
 		if f.red and now > f.red then
 			f.red = nil
 			for p, colour in f.parts do p.Color = colour end
+			if f.body and bodies then bodies:tint(f.body, Color3.new(1, 1, 1)) end
 		end
 		local dx, dz = to[1] - at[1], to[3] - at[3]
 		local far = math.abs(dx) + math.abs(to[2] - at[2]) + math.abs(dz) > 16
 		for i = 1, 3 do
 			at[i] = if far then to[i] else at[i] + (to[i] - at[i]) * part
 		end
-		at[4] += ((to[4] - at[4] + 180) % 360 - 180) * part
+		at[4] += between(at[4], to[4]) * part
+		at[5] += (to[5] - at[5]) * part
 		if f.kind == "player" and not far and math.abs(to[2] - at[2]) < 0.05 then
 			f.walked += math.sqrt(dx * dx + dz * dz) * part
 			if f.walked > 1.8 then
@@ -237,18 +336,38 @@ function Entities.step(self: Entities, dt: number)
 				if f.look.p ~= 1 then self.stepped(at) end -- nobody hears people sneak
 			end
 		end
-		local cf = CFrame.new(self.renderer:at(at[1], at[2], at[3])) * CFrame.Angles(0, math.rad(180 - at[4]), 0)
+		local body = f.body
+		if body then
+			if far then dx, dz = 0, 0 end
+			stride(f, body, dx * part, dz * part, dt)
+		end
+		local yaw = if not body then 180 - at[4] elseif body.backwards then at[4] - 180 else 180 - f.facing
+		local cf = CFrame.new(self.renderer:at(at[1], at[2], at[3])) * CFrame.Angles(0, math.rad(yaw), 0)
 		local pose = f.look.p
 		if f.dead then cf *= CFrame.Angles(0, 0, math.min(1, (now - f.dead) * 3) * math.pi / 2)
 		elseif pose == 2 or pose == 3 then cf *= CFrame.Angles(-math.pi / 2, 0, 0) -- lying in bed, or swimming
-		elseif f.swung and now - f.swung < 0.25 then cf *= CFrame.Angles(-0.25 * math.sin((now - f.swung) * 4 * math.pi), 0, 0)
-		elseif pose == 1 then cf *= CFrame.new(0, -0.2 * STUDS, 0) end
-		f.model:PivotTo(cf)
+		elseif not body and f.swung and now - f.swung < 0.25 then cf *= CFrame.Angles(-0.25 * math.sin((now - f.swung) * 4 * math.pi), 0, 0)
+		elseif pose == 1 and not body then cf *= CFrame.new(0, -0.2 * STUDS, 0) end
+		if body and bodies then
+			-- What's far away moves its legs less often
+			local away = (cf.Position - eye).Magnitude / STUDS
+			if away < 24 or (self.turn + id) % (if away < 48 then 3 else 8) == 0 or body.poses[1] == CFrame.identity then
+				local swing = if f.swung then (now - f.swung) / body.rig.hits else 1
+				local steady = body.backwards or not body.rig.heads
+				bodies:pose(body, { age = f.age, walked = f.stride, speed = f.speed, hit = if swing < 1 then swing else nil, yaw = if steady then 0 else math.rad(between(f.facing, at[4])), pitch = math.rad(at[5]) })
+			end
+			bodies:place(body, cf, moving, places)
+			table.insert(moving, f.model.PrimaryPart :: BasePart)
+			table.insert(places, cf)
+		else
+			f.model:PivotTo(cf)
+		end
 		-- Roblox hangs its speech bubbles on a player's own body, which stands nowhere until we put it here
 		local friend = if f.user then Players:GetPlayerByUserId(f.user) else nil
-		local body = friend and friend.Character and friend.Character.PrimaryPart
-		if body then body.CFrame = cf + Vector3.new(0, f.tall * STUDS * 0.8, 0) end
+		local own = friend and friend.Character and friend.Character.PrimaryPart
+		if own then own.CFrame = cf + Vector3.new(0, f.tall * STUDS * 0.8, 0) end
 	end
+	if #moving > 0 then workspace:BulkMoveTo(moving, places, Enum.BulkMoveMode.FireCFrameChanged) end
 end
 
 return Entities

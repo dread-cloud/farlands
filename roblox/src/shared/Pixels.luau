@@ -3,6 +3,7 @@
 -- Prepares textures as the exact pixels to draw with. Plain Luau, no Roblox calls.
 local Art = require("./Art")
 local Base64 = require("./Base64")
+local Inflate = require("./Inflate")
 local Models = require("./Models")
 
 local Pixels = {}
@@ -16,17 +17,10 @@ end
 export type Pixels = typeof(Pixels.new(nil :: any))
 
 -- The format is in scripts/textures.py: the colours used, then which one each pixel is
-function Pixels.image(self: Pixels, name: string): Image?
-	local found = self.images[name]
-	if found then return found end
-	local raw = self.textures[name]
-	if not raw then
-		local own = Art.paint(name)
-		if own then self.images[name] = own end
-		return own
-	end
+function Pixels.decode(raw: any): Image
 	local width, height, colours = raw[1], raw[2], raw[4]
 	local bytes = Base64.decode(raw[5])
+	if raw[6] then bytes = Inflate(bytes, raw[6]) end
 	local data = buffer.create(width * height * 4)
 	for i = 0, width * height - 1 do
 		local n
@@ -38,7 +32,19 @@ function Pixels.image(self: Pixels, name: string): Image?
 		end
 		buffer.writeu32(data, i * 4, buffer.readu32(bytes, n * 4))
 	end
-	local image = { width = width, height = height, data = data }
+	return { width = width, height = height, data = data }
+end
+
+function Pixels.image(self: Pixels, name: string): Image?
+	local found = self.images[name]
+	if found then return found end
+	local raw = self.textures[name]
+	if not raw then
+		local own = Art.paint(name)
+		if own then self.images[name] = own end
+		return own
+	end
+	local image = Pixels.decode(raw)
 	self.images[name] = image
 	return image
 end

@@ -38,6 +38,8 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final int[] most;
     private final Map<String, float[]> sizes = new HashMap<>();
     private final Map<String, Integer> babies = new HashMap<>();
+    private final Set<String> alive = new java.util.HashSet<>();
+    final Kinds kinds = new Kinds();
     final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock; // see data()
     private static final Pattern NOT_STOCK = Pattern.compile("air|.*command_block.*|structure_(block|void)|jigsaw|barrier|light|debug_stick|test_.*|knowledge_book|spawner|trial_spawner|vault|petrified_oak_slab");
 
@@ -133,17 +135,23 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
                 piglin = data(mobs + "monster.piglin.Piglin", "DATA_BABY_ID"), zoglin = data(mobs + "monster.Zoglin", "DATA_BABY_ID");
         for (EntityType type : EntityType.values()) {
             Class<?> c = type.getEntityClass();
+            if (c != null && org.bukkit.entity.LivingEntity.class.isAssignableFrom(c)) alive.add(type.getKey().getKey());
             if (c == null || !Ageable.class.isAssignableFrom(c)) continue;
             babies.put(type.getKey().getKey(), Zombie.class.isAssignableFrom(c) ? zombie : Piglin.class.isAssignableFrom(c) ? piglin : Zoglin.class.isAssignableFrom(c) ? zoglin : young);
         }
     }
 
     /** The number Minecraft sends one of an entity's properties under. */
-    private static int data(String type, String field) throws ReflectiveOperationException {
+    static int data(String type, String field) throws ReflectiveOperationException {
         java.lang.reflect.Field f = Class.forName(type).getDeclaredField(field);
         f.setAccessible(true);
         Object accessor = f.get(null);
         return (int) accessor.getClass().getMethod("id").invoke(accessor);
+    }
+
+    /** Whether it has a head, which Minecraft turns separately. */
+    boolean alive(String type) {
+        return alive.contains(type);
     }
 
     /** Where to find out whether one of these is a baby; -1 if they're always the same size. */

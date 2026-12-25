@@ -1,7 +1,8 @@
--- lune run roblox/tests/client <place file> [world file from play.luau, or -] [refuse, or -] [folder for pictures of the screens]
+-- lune run roblox/tests/client <place file> [world file from play.luau, or -] [refuse, toys, or -] [folder for pictures of the screens]
 -- Runs the player's side of the built game in a pretend Roblox: real instances with Roblox's own property
 -- checks, but no picture, and stand-ins for its services. It catches crashes and wrong logic. It can't tell
 -- how the game looks or feels.
+-- "toys" adds made-up mobs, as a place without Minecraft's has only boxes.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
@@ -110,7 +111,7 @@ end)
 roblox.implementMethod("DataModel", "IsLoaded", function() return true end)
 
 local place = roblox.deserializePlace(fs.readFile(process.args[1] or "dist/Farlands.rbxlx"))
-local Enum, Vector2, Vector3 = roblox.Enum, roblox.Vector2, roblox.Vector3
+local Enum, Vector2, Vector3, CFrame = roblox.Enum, roblox.Vector2, roblox.Vector3, roblox.CFrame
 local function new(class: string, parent: any, props: any?): any
 	local i = roblox.Instance.new(class)
 	for k, v in props or {} do i[k] = v end
@@ -123,6 +124,10 @@ local playerGui = new("PlayerGui", player)
 local playerScripts = new("PlayerScripts", player)
 local client = place:GetService("StarterPlayer").StarterPlayerScripts.Farlands
 new("ModuleScript", playerScripts, { Name = "PlayerModule" })
+if process.args[3] == "toys" then
+	new("ModuleScript", storage, { Name = "Assets", Source = "return [==[" .. serde.encode("json", require("./toys")) .. "]==]" })
+end
+local bodies = storage:FindFirstChild("Assets") ~= nil and process.args[3] ~= "refuse" -- mobs have real shapes
 local remote = new("RemoteEvent", storage, { Name = "Farlands" })
 remote:SetAttribute("Radius", 4)
 local workspace = place:GetService("Workspace")
@@ -158,6 +163,15 @@ roblox.implementMethod("TweenService", "Create", function(_: any, thing: any, _:
 	return { Play = function() for k, v in goal do thing[k] = v end end }
 end)
 roblox.implementMethod("Model", "PivotTo", function(self: any, to: any) self.PrimaryPart.CFrame = to end)
+local bulk = 0 -- parts moved
+roblox.implementMethod("Workspace", "BulkMoveTo", function(_: any, parts: { any }, places: { any })
+	assert(#parts == #places, "one place for each part")
+	for i, p in parts do
+		assert(p.Parent, "moves something that isn't there")
+		p.CFrame = places[i]
+	end
+	bulk += #parts
+end)
 roblox.implementMethod("GuiService", "GetGuiInset", function() return Vector2.new(0, 58), Vector2.zero end)
 roblox.implementMethod("StarterGui", "SetCoreGuiEnabled", function() end)
 roblox.implementMethod("StarterGui", "SetCore", function() end)
@@ -217,7 +231,7 @@ roblox.implementMethod("Camera", "ScreenPointToRay", function() return { Origin 
 local allowed = true -- "Allow Mesh / Image APIs"
 local room = math.huge -- how many editable meshes fit in memory
 local editable, meshParts = 0, 0
-type Inside = { points: { any }, uvs: { any }, normals: { any }, faces: { any } }
+type Inside = { points: { any }, uvs: { any }, corners: any, normals: { any }, faces: { any } }
 local insides: { { any } } = {}
 local function inside(mesh: any): Inside
 	for _, i in insides do if i[1] == mesh then return i[2] end end
@@ -257,7 +271,9 @@ roblox.implementMethod("EditableMesh", "BatchSetFaceAttributes", function(self: 
 	local mesh = inside(self)
 	assert(#faces == #ids, "one list for each face")
 	for i, f in faces do assert(mesh.faces[f] and #ids[i] == 4, "corners") end
+	if #mesh.uvs > 0 and not mesh.corners then mesh.corners = ids end
 end)
+local built: { Inside } = {}
 local sizes: { { any } } = {}
 local pictures: { { any } } = {}
 roblox.implementMethod("EditableImage", "WritePixelsBuffer", function(self: any, corner: any, area: any, data: buffer)
@@ -267,6 +283,7 @@ roblox.implementMethod("EditableImage", "WritePixelsBuffer", function(self: any,
 	assert(buffer.len(data) == area.X * area.Y * 4, "the wrong number of pixels")
 	table.insert(pictures, { self, corner, data, area.X })
 end)
+roblox.implementMethod("EditableImage", "Destroy", function() end)
 local assets: { [string]: any } = {
 	CreateEditableMesh = newMesh,
 	CreateEditableImage = function(_: any, o: any)
@@ -293,11 +310,20 @@ local assets: { [string]: any } = {
 		task.wait()
 		assert(content.Object, "no mesh")
 		meshParts += 1
-		return roblox.Instance.new("MeshPart")
+		local low, high = Vector3.one * math.huge, Vector3.one * -math.huge
+		for _, p in inside(content.Object).points do low, high = low:Min(p), high:Max(p) end
+		local part = new("MeshPart", nil, { Size = high - low })
+		if process.args[4] then
+			table.insert(built, inside(content.Object))
+			part:SetAttribute("Mesh", #built)
+		end
+		return part
 	end,
 	CreateSurfaceAppearanceAsync = function(_: any, o: any)
 		assert(o.ColorMap.Object, "no picture")
-		return roblox.Instance.new("SurfaceAppearance")
+		local surface = roblox.Instance.new("SurfaceAppearance")
+		for n, s in sizes do if s[1] == o.ColorMap.Object then surface:SetAttribute("Picture", n) end end
+		return surface
 	end,
 }
 for name, f in assets do roblox.implementMethod("AssetService", name, f) end
@@ -892,7 +918,7 @@ local function thing(x: number, y: number, z: number): any -- the model that sta
 end
 local function biggest(m: any): any
 	local best: any = nil
-	for _, p in m:GetChildren() do if p:IsA("Part") and p ~= m.PrimaryPart and (not best or p.Size.Y > best.Size.Y) then best = p end end
+	for _, p in m:GetChildren() do if p:IsA(if bodies then "MeshPart" else "Part") and p ~= m.PrimaryPart and (not best or p.Size.Y > best.Size.Y) then best = p end end
 	return best
 end
 local function seen(m: any): string
@@ -902,10 +928,12 @@ end
 tell({ "spawn", { e = 61, k = "cow", at = { 20, 1, 20, 0, 0 }, wide = 0.9, tall = 1.4 } }, { "spawn", { e = 62, k = "sheep", at = { 18, 1, 20, 0, 0 }, wide = 0.9, tall = 1.3 } }, { "spawn", { e = 63, k = "armor_stand", at = { 16, 1, 20, 0, 0 }, wide = 0.5, tall = 1.975 } },
 	{ "spawn", { e = 64, k = "item", at = { 14, 1, 20, 0, 0 }, wide = 0.25, tall = 0.25 } }, { "spawn", { e = 65, k = "zombie", at = { 12, 1, 20, 0, 0 }, wide = 0.6, tall = 1.95 } })
 tell({ "look", { e = 61, l = { b = 1, s = 0.5 } } }, { "look", { e = 62, l = { c = 14 } } }, { "look", { e = 63, l = { h = 1, n = 50, v = 1 } } }, { "look", { e = 64, l = { i = { "bread", 0 } } } }, { "look", { e = 65, l = { n = 50 } } }, { "word", { 50, "Shop" } })
-frames(3)
-check("a calf is half as big", math.abs(biggest(thing(20, 1, 20)).Size.Y - 0.7 * STUDS) < 0.01, biggest(thing(20, 1, 20)).Size.Y)
-local red = biggest(thing(18, 1, 20)).Color
-check("a red sheep is red", red.R > red.B * 2)
+frames(if bodies then 240 else 3)
+if not bodies then
+	check("a calf is half as big", math.abs(biggest(thing(20, 1, 20)).Size.Y - 0.7 * STUDS) < 0.01, biggest(thing(20, 1, 20)).Size.Y)
+	local red = biggest(thing(18, 1, 20)).Color
+	check("a red sheep is red", red.R > red.B * 2)
+end
 check("hidden things show only their name", biggest(thing(16, 1, 20)) == nil and seen(thing(16, 1, 20)) == "Shop")
 check("names meant for a closer look don't show from afar", seen(thing(12, 1, 20)) == "")
 frames(20)
@@ -915,12 +943,154 @@ if painted then
 	check("a dropped item shows its picture", icon ~= nil and string.find(icon.ImageContent.Uri or "", "^picture") ~= nil)
 end
 local zombie = thing(12, 1, 20)
+if bodies then
+	local function parts(m: any): { any }
+		local all = {}
+		for _, p in m:GetChildren() do if p:IsA("MeshPart") then table.insert(all, p) end end
+		return all
+	end
+	-- How far its parts are from its feet, all together
+	local function shape(m: any): number
+		local all = 0
+		for _, p in parts(m) do
+			local at = m.PrimaryPart.CFrame:Inverse() * p.CFrame
+			all += at.Position.Magnitude + math.abs(at.LookVector.Y) * 7 + math.abs(at.LookVector.X) * 3
+		end
+		return all
+	end
+	check("mobs have a body of parts", #parts(thing(20, 1, 20)) > 0 and #parts(zombie) > 1, #parts(zombie))
+	for _, p in parts(zombie) do check("with a picture on each", p:FindFirstChildWhichIsA("SurfaceAppearance") ~= nil) end
+	check("no boxes", #zombie:GetChildren() == #parts(zombie) + 1, #zombie:GetChildren())
+	local usual = shape(zombie)
+	tell({ "act", { 65, 1 } })
+	frames(8)
+	check("swings its arm", math.abs(shape(zombie) - usual) > 0.05, shape(zombie) - usual)
+	frames(60)
+	usual = shape(zombie)
+	tell({ "move", { 65, { 12, 1, 20, 40, 0 } } })
+	frames(20)
+	check("turns its head", math.abs(shape(zombie) - usual) > 0.02 or zombie.PrimaryPart.CFrame.LookVector.X ~= 0)
+	local least, most = math.huge, -math.huge
+	for i = 1, 40 do
+		tell({ "move", { 65, { 12, 1, 20 + i * 0.15, 0, 0 } } })
+		frames(3)
+		least, most = math.min(least, shape(zombie)), math.max(most, shape(zombie))
+	end
+	check("moves its legs when it walks", most - least > 0.3, most - least)
+	check("faces where it goes", zombie.PrimaryPart.CFrame.LookVector.Z > 0.9, zombie.PrimaryPart.CFrame.LookVector)
+	tell({ "move", { 65, { 12, 1, 20, 0, 0 } } })
+	frames(120)
+	local bare = #parts(zombie)
+	tell({ "look", { e = 65, l = { w = { main_hand = { "iron_sword", 0 }, helmet = { "iron_helmet", 0 } } } } })
+	frames(1)
+	check("keeps its body while it puts things on", #parts(zombie) == bare)
+	frames(60)
+	check("holds and wears things", #parts(zombie) > bare + 1, #parts(zombie))
+	tell({ "look", { e = 65, l = { h = 1, w = { main_hand = { "iron_sword", 0 } } } } })
+	frames(60)
+	check("what hidden mobs hold still shows", #parts(zombie) == 1, #parts(zombie))
+	tell({ "look", { e = 65, l = {} } })
+	frames(60)
+	check("and it can be seen again", #parts(zombie) == bare, #parts(zombie))
+	local made = meshParts
+	tell({ "spawn", { e = 66, k = "zombie", at = { 10, 1, 20, 0, 0 }, wide = 0.6, tall = 1.95 } })
+	frames(30)
+	check("a second zombie needs nothing new", meshParts == made and #parts(thing(10, 1, 20)) == bare)
+	tell({ "despawn", 66 })
+	tell({ "spawn", { e = 67, k = "wolf", at = { 10, 1, 20, 0, 0 }, wide = 0.6, tall = 0.85 } }, { "look", { e = 67, l = { p = 4, c = 14 } } })
+	tell({ "spawn", { e = 68, k = "falling_block", at = { 8, 1, 20, 0, 0 }, wide = 1, tall = 1 } }, { "look", { e = 68, l = { i = { "", 1 } } } })
+	tell({ "spawn", { e = 69, k = "arrow", at = { 6, 1, 20, 90, 30 }, wide = 0.5, tall = 0.5 } })
+	tell({ "spawn", { e = 70, k = "player", n = 50, at = { 4, 1, 20, 90, 30 }, wide = 0.6, tall = 1.8 } }, { "look", { e = 70, l = { k = { "steve", "slim" }, p = 1 } } })
+	frames(120)
+	check("pets sit", #parts(thing(10, 1, 20)) > 0)
+	check("falling blocks are blocks", #parts(thing(8, 1, 20)) == 1 and math.abs(parts(thing(8, 1, 20))[1].Size.Y - STUDS) < 0.01)
+	check("arrows point the other way", thing(6, 1, 20).PrimaryPart.CFrame.LookVector.X > 0.9, thing(6, 1, 20).PrimaryPart.CFrame.LookVector)
+	check("players have a body", #parts(thing(4, 1, 20)) > 1)
+	for e = 67, 70 do tell({ "despawn", e }) end
+	if shots then -- a line of them, for looking at
+		local function wears(m: string): any return { helmet = { m .. "_helmet", 0 }, chestplate = { m .. "_chestplate", 0 }, leggings = { m .. "_leggings", 0 }, boots = { m .. "_boots", 0 } } end
+		local function with(w: any, hand: any, other: any?): any
+			w.main_hand, w.off_hand = hand, other
+			return w
+		end
+		local line = {
+			{ "player", { k = { "steve", "wide" }, w = with(wears("diamond"), { "diamond_sword", 0 }) } }, { "player", { k = { "alex", "slim" }, w = with({}, { "iron_pickaxe", 0 }, { "bread", 0 }) } },
+			{ "player", { k = { "zuri", "wide" }, p = 1, w = with(wears("leather"), { "stone", 1 }) } }, { "zombie", { w = with(wears("iron"), { "iron_shovel", 0 }) } }, { "zombie", { b = 1, s = 0.5, w = wears("golden") } },
+			{ "skeleton", { a = 1, w = { main_hand = { "bow", 0 } } } }, { "villager", { k = { "desert", "farmer", "gold" } } }, { "pillager", { w = { main_hand = { "crossbow", 0 } } } },
+			{ "vindicator", { a = 1, w = { main_hand = { "iron_axe", 0 } } } }, { "sheep", { c = 3 } }, { "sheep", { z = 1 } }, { "cow", { k = { "warm" } } }, { "cow", { b = 1, s = 0.5 } }, { "pig", { w = { saddle = { "saddle", 0 } } } },
+			{ "wolf", { c = 11, p = 4 } }, { "cat", { k = { "calico" }, c = 14 } }, { "horse", { k = { "chestnut", "whitedots" }, w = { body = { "diamond_horse_armor", 0 }, saddle = { "saddle", 0 } } } }, { "trader_llama", { k = { "white" } } },
+			{ "slime", { s = 4 } }, { "arrow", {} }, { "tnt", {} }, { "creeper", {} }, { "enderman", {} }, { "iron_golem", {} }, { "tropical_fish", { k = { "b", "3", "1", "11" } } }, { "bee", { k = { "angry", "nectar" } } }, { "oak_boat", {} }, { "minecart", {} },
+		}
+		local where = {}
+		for i, l in line do
+			local at = { (i - 1) % 7 * 2.6, 1, 60 + (i - 1) // 7 * 6, 180, 0 }
+			where[i] = { l[1], at[1], at[3] }
+			tell({ "spawn", { e = 2000 + i, k = l[1], at = at, wide = 1, tall = 1 } }, { "look", { e = 2000 + i, l = l[2] } })
+		end
+		frames(900)
+		local out, used = { parts = {}, meshes = {}, pictures = {}, where = where }, {}
+		for _, m in folder:GetChildren() do
+			if not m:IsA("Model") or m.PrimaryPart.CFrame.Position.Z - origin.Z < 30 * STUDS then continue end
+			for _, p in m:GetChildren() do
+				local surface = p:FindFirstChildWhichIsA("SurfaceAppearance")
+				if not surface then continue end
+				local n, t = p:GetAttribute("Mesh"), surface:GetAttribute("Picture")
+				local cf = CFrame.new((p.CFrame.Position - origin) / STUDS + Vector3.new(24, 1, 20)) * p.CFrame.Rotation
+				table.insert(out.parts, { mesh = n, picture = t, size = { p.Size.X / STUDS, p.Size.Y / STUDS, p.Size.Z / STUDS }, clear = p.Transparency > 0, at = { cf:GetComponents() } })
+				used[t] = true
+				if not out.meshes[tostring(n)] then
+					local mesh, points, uvs = built[n], {}, {}
+					for i, f in mesh.faces do
+						for c = 1, 4 do
+							local v, u = mesh.points[f[c]], mesh.uvs[mesh.corners[i][c]]
+							for _, x in { v.X, v.Y, v.Z } do table.insert(points, x) end
+							table.insert(uvs, u.X)
+							table.insert(uvs, u.Y)
+						end
+					end
+					out.meshes[tostring(n)] = { points = points, uvs = uvs }
+				end
+			end
+		end
+		for t in used do
+			local size = sizes[t][2]
+			local image = buffer.create(size.X * size.Y * 4)
+			for _, p in pictures do
+				if p[1] ~= sizes[t][1] then continue end
+				local wide = p[4]
+				for y = 0, buffer.len(p[3]) // 4 // wide - 1 do buffer.copy(image, ((p[2].Y + y) * size.X + p[2].X) * 4, p[3], y * wide * 4, wide * 4) end
+			end
+			fs.writeFile(`{shots}/picture{t}.bin`, image)
+			out.pictures[tostring(t)] = { size.X, size.Y }
+		end
+		fs.writeFile(shots .. "/mobs.json", serde.encode("json", out))
+		for i in line do tell({ "despawn", 2000 + i }) end
+	end
+	-- A crowd
+	local crowd = {}
+	for i = 1, 60 do table.insert(crowd, { "spawn", { e = 1000 + i, k = "zombie", at = { 10 + i % 8, 1, 20 + i // 8, 0, 0 }, wide = 0.6, tall = 1.95 } }) end
+	tell(table.unpack(crowd))
+	frames(60)
+	spent, slowest = 0, 0
+	for i = 1, 60 do
+		for e = 1001, 1060 do tell({ "move", { e, { 10 + e % 8 + i * 0.1, 1, 20 + (e - 1000) // 8, i * 6, 0 } } }) end
+		frames(1)
+	end
+	print(string.format("  60 mobs walking: %.1f ms a frame here", spent / 60 * 1000))
+	for i = 1, 60 do tell({ "despawn", 1000 + i }) end
+	frames(5)
+	zombie = thing(12, 1, 20)
+end
 local usual = biggest(zombie).Color
 tell({ "act", { 65, 2 } })
 frames(2)
-check("turns red when hurt", biggest(zombie).Color ~= usual)
+local function red(m: any): boolean
+	if not bodies then return biggest(m).Color ~= usual end
+	return biggest(m):FindFirstChildWhichIsA("SurfaceAppearance").Color ~= roblox.Color3.new(1, 1, 1)
+end
+check("turns red when hurt", red(zombie))
 frames(30)
-check("for a moment", biggest(zombie).Color == usual)
+check("for a moment", not red(zombie))
 tell({ "act", { 65, 1 } }, { "act", { 65, 3 } })
 frames(30)
 check("falls over when it dies", math.abs(zombie.PrimaryPart.CFrame.UpVector.Y) < 0.1)

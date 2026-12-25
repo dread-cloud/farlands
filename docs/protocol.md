@@ -72,8 +72,8 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `chunk` `w,x,z,f,s` | World and chunk position; `s` lists the sections that aren't all air. `f` is the section with the lowest ground open to the sky; below it is only caves |
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
-| `spawn` `w,e,k,n?,u?,wide,tall,at` | Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch. `u`: the Roblox user, if it's one |
-| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims or glides 4 sits, `b` baby, `s` how many times its usual size, `c` wool colour, `z` shorn, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
+| `spawn` `w,e,k,n?,u?,wide,tall,at` | Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch; the yaw is its head's, if it has one. `u`: the Roblox user, if it's one |
+| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims or glides 4 sits, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
 | `act` `e,a` | It swung its arm (1), got hurt (2) or died (3) |
 | `sound` `w,n,at,v,r` | Minecraft's name for a sound, where, how loud, how high |
 | `move` `e,at` and `despawn` `e` | |
