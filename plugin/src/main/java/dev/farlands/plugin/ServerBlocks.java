@@ -43,7 +43,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final Map<String, float[][]> seats = new HashMap<>();
     private final Map<String, float[]> sits = new HashMap<>();
     final Kinds kinds = new Kinds();
-    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill, rocketPulls; // see data()
+    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock, pigBoost, striderBoost, striderCold, camelPose, ghastStill, rocketPulls, hands; // see data()
     private static final Pattern NOT_STOCK = Pattern.compile("air|.*command_block.*|structure_(block|void)|jigsaw|barrier|light|debug_stick|test_.*|knowledge_book|spawner|trial_spawner|vault|petrified_oak_slab");
 
     ServerBlocks() throws ReflectiveOperationException {
@@ -71,6 +71,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         Method isAir = state.getMethod("isAir");
         Method replaceable = state.getMethod("canBeReplaced");
         Method fluidEmpty = Class.forName("net.minecraft.world.level.material.FluidState").getMethod("isEmpty");
+        Method friction = block.getMethod("getFriction"), speedFactor = block.getMethod("getSpeedFactor"), jumpFactor = block.getMethod("getJumpFactor"), bounce = block.getMethod("getBounceRestitution");
         java.lang.reflect.Field rgb = Class.forName("net.minecraft.world.level.material.MapColor").getField("col");
 
         described = new String[stateCount];
@@ -93,6 +94,11 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
             if ((boolean) replaceable.invoke(s)) out.append(",\"r\":1");
             if (!(boolean) fluidEmpty.invoke(fluid.invoke(s))) out.append(",\"f\":\"").append(name.contains("lava") ? "lava" : "water").append('"');
             out.append(",\"b\":").append(solid);
+            Object b = getBlock.invoke(s);
+            special(out, "sl", friction.invoke(b), 0.6); // how it is to walk on
+            special(out, "sp", speedFactor.invoke(b), 1);
+            special(out, "j", jumpFactor.invoke(b), 1);
+            special(out, "bo", bounce.invoke(b), 0);
             if (!seen.equals(solid)) out.append(",\"s\":").append(seen);
             described[i] = out.append('}').toString();
         }
@@ -153,6 +159,7 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         striderCold = data(mobs + "monster.Strider", "DATA_SUFFOCATING");
         camelPose = data(mobs + "animal.camel.Camel", "LAST_POSE_CHANGE_TICK");
         ghastStill = data(mobs + "animal.happyghast.HappyGhast", "STAYS_STILL");
+        hands = data(mobs + "LivingEntity", "DATA_LIVING_ENTITY_FLAGS");
         rocketPulls = data(mobs + "projectile.FireworkRocketEntity", "DATA_ATTACHED_TO_TARGET");
         int young = data(mobs + "AgeableMob", "DATA_BABY_ID"), zombie = data(mobs + "monster.zombie.Zombie", "DATA_BABY_ID"),
                 piglin = data(mobs + "monster.piglin.Piglin", "DATA_BABY_ID"), zoglin = data(mobs + "monster.Zoglin", "DATA_BABY_ID");
@@ -162,6 +169,11 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
             if (c == null || !Ageable.class.isAssignableFrom(c)) continue;
             babies.put(type.getKey().getKey(), Zombie.class.isAssignableFrom(c) ? zombie : Piglin.class.isAssignableFrom(c) ? piglin : Zoglin.class.isAssignableFrom(c) ? zoglin : young);
         }
+    }
+
+    private static void special(StringBuilder out, String name, Object value, double usual) {
+        double v = Math.round(((Number) value).doubleValue() * 1e4) / 1e4;
+        if (v != usual) out.append(",\"").append(name).append("\":").append(v);
     }
 
     /** The number Minecraft sends one of an entity's properties under. */

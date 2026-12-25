@@ -25,6 +25,7 @@ type Figure = {
 	solid: boolean, word: number?, label: TextLabel?, user: number?, look: Look,
 	parts: { [BasePart]: Color3 }, red: number?, dead: number?, swung: number?, walked: number,
 	body: Figures.Body?, order: {}?, -- which one it's waiting for: a new one means it no longer wants the old
+	pushes: number?, -- out of its place; 2 only from above
 	glided: number, turned: number, -- for how many ticks, and how far they lean into a turn
 	age: number, stride: number, speed: number, facing: number, -- see Figures.Pose; `facing` is where its body faces, `at` its head
 }
@@ -208,7 +209,7 @@ function Entities.spawn(self: Entities, e: any)
 	local f: Figure = {
 		kind = e.k, model = Instance.new("Model"), at = table.clone(e.at), to = e.at, width = e.wide or 0.6, height = e.tall or 1.8, wide = 0, tall = 0,
 		solid = not UNTOUCHABLE[e.k], word = e.n, label = nil, user = e.u, look = {}, parts = {}, red = nil, dead = nil, swung = nil, walked = 0,
-		body = nil, order = nil, glided = 0, turned = 0, age = math.random() * 1000, stride = 0, speed = 0, facing = e.at[4],
+		pushes = e.x, body = nil, order = nil, glided = 0, turned = 0, age = math.random() * 1000, stride = 0, speed = 0, facing = e.at[4],
 	}
 	build(self, f)
 	f.model.Parent = self.renderer.folder
@@ -274,6 +275,19 @@ function Entities.bumps(self: Entities, feet: number): { World.Box }
 		if id == self.mount or f.dead then continue end
 		local b = World.bump(f.kind, f.to, f.wide, f.tall, feet)
 		if b then table.insert(list, b) end
+	end
+	return list
+end
+
+-- Those close by who push others away
+function Entities.crowd(self: Entities, at: { x: number, y: number, z: number }): { { number } }
+	local list = {}
+	for id, f in self.figures do
+		if not f.pushes or id == self.mount or f.dead or f.look.o then continue end
+		local to = f.to
+		if math.abs(to[1] - at.x) > 5 or math.abs(to[3] - at.z) > 5 or math.abs(to[2] - at.y) > 5 then continue end
+		local boat = f.pushes == 2
+		table.insert(list, { to[1], to[2], to[3], f.wide / 2 + (if boat then 0.2 else 0), f.tall, if boat then 1 else 0 })
 	end
 	return list
 end

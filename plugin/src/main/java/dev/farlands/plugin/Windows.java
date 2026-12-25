@@ -448,6 +448,26 @@ final class Windows {
         return false;
     }
 
+    /** Whether they wear what keeps them on top of powder snow. */
+    synchronized boolean snowshoes() {
+        return mine[36] != null && blocks.item(mine[36].getId()).equals("leather_boots");
+    }
+
+    /** Whether they hold a spear, which doesn't slow them down. */
+    synchronized boolean pokes(int held) {
+        return mine[held] != null && blocks.item(mine[held].getId()).endsWith("spear");
+    }
+
+    /** How strong an enchantment is on what they hold, or 0. */
+    synchronized int magic(String name, int held) {
+        ItemStack i = mine[held];
+        DataComponents own = i == null ? null : i.getDataComponentsPatch();
+        ItemEnchantments all = own == null ? null : own.get(DataComponentTypes.ENCHANTMENTS);
+        if (all == null) return 0;
+        for (var e : all.getEnchantments().entrySet()) if (e.getKey() < enchantments.size() && enchantments.get(e.getKey()).equals(name)) return e.getValue();
+        return 0;
+    }
+
     private static ItemStack some(ItemStack i) {
         return i == null || i.getAmount() <= 0 || i.getId() == 0 ? null : i;
     }

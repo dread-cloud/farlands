@@ -55,10 +55,6 @@ function Ride.seat(m: Mount, at: Vec, yaw: number): Vec
 	return { x = at.x + x * cos - z * sin, y = at.y + y, z = at.z + z * cos + x * sin }
 end
 
-local function slipOf(name: string): number
-	return if name == "blue_ice" then 0.989 elseif string.find(name, "ice$") then 0.98 elseif name == "slime_block" then 0.8 else 0.6
-end
-
 -- The highest surface of a fluid among the blocks from y0 up to y1 under the body
 local function surface(world: World.World, fluid: string, p: Vec, half: number, y0: number, y1: number): number?
 	local top: number? = nil
@@ -114,7 +110,7 @@ local function placeOf(world: World.World, p: Vec, half: number, tall: number): 
 				if look.name == "lily_pad" then continue end
 				for _, b in look.solid do
 					if p.x + half > x + b[1] and p.x - half < x + b[4] and p.z + half > z + b[3] and p.z - half < z + b[6] and p.y > y + b[2] and p.y - 0.001 < y + b[5] then
-						slip += slipOf(look.name)
+						slip += look.slip or 0.6
 						count += 1
 						break
 					end
@@ -130,6 +126,7 @@ local function boat(s: State, m: Mount, i: Input, world: World.World)
 	local p, v = s.position, s.velocity
 	local half, tall = m.wide / 2, m.tall
 	local place, amount = placeOf(world, p, half, tall)
+	world:current(v, p.x - half + 0.001, p.y + 0.001, p.z - half + 0.001, p.x + half - 0.001, p.y + tall - 0.001, p.z + half - 0.001, p.y, false, false, false)
 	if s.place == "air" and (place == "water" or place == "under" or place == "flowing") then
 		-- Splash: from now on it floats
 		local top = p.y + tall
@@ -218,6 +215,9 @@ local function animal(s: State, m: Mount, i: Input, world: World.World)
 	local speed = m.speed or 0
 	s.rest = math.max(0, s.rest - 1)
 	s.wait = math.max(0, s.wait - 1)
+	if by == "horse" or by == "camel" or by == "pig" then
+		world:current(v, p.x - half + 0.001, p.y + 0.001, p.z - half + 0.001, p.x + half - 0.001, p.y + tall - 0.001, p.z + half - 0.001, p.y, false, false, false)
+	end
 	for _, axis in { "x", "y", "z" } do
 		if math.abs((v :: any)[axis]) < 0.003 then (v :: any)[axis] = 0 end
 	end
@@ -299,8 +299,8 @@ local function animal(s: State, m: Mount, i: Input, world: World.World)
 	elseif by == "nautilus" then speed *= if swims then 0.0325 else 0.02
 	elseif by == "ghast" then speed *= 5 / 3 end
 
-	local below = world:look(world:get(math.floor(p.x), math.floor(p.y - 0.5000001), math.floor(p.z)) or 0).name
-	local slip = if s.ground then slipOf(below) else 1
+	local below = world:look(world:get(math.floor(p.x), math.floor(p.y - 0.5000001), math.floor(p.z)) or 0)
+	local slip = if s.ground then below.slip or 0.6 else 1
 	local flies = by == "ghast" or (by == "nautilus" and swims)
 	local wades = not flies and (swims or (lava ~= nil and lava > p.y and not onLava))
 	local push = if flies then speed
@@ -331,9 +331,9 @@ local function animal(s: State, m: Mount, i: Input, world: World.World)
 	if moved[1] ~= v.x then v.x = 0 end
 	if moved[3] ~= v.z then v.z = 0 end
 	if moved[2] ~= v.y then v.y = 0 end
-	if ground and Physics.STICKY[below] then
-		v.x *= 0.4
-		v.z *= 0.4
+	if ground and below.drag then
+		v.x *= below.drag
+		v.z *= below.drag
 	end
 
 	if flies then

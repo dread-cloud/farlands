@@ -16,7 +16,11 @@ export type Look = {
 	solid: { Box }, -- what you bump into
 	seen: { Box }, -- what you see and aim at
 	unseen: boolean?, -- there, but never drawn
+	slip: number?, drag: number?, jump: number?, bounce: number?, -- how much speed it leaves and gives back to who walks on it, if that's special
+	touch: boolean?, -- does something to who touches it
 }
+-- Who's asking what they'd bump into: some blocks only hold some people
+export type Who = { feet: number, sneak: boolean, fall: number, boots: boolean }
 -- low: the lowest section we were sent. What's below that comes when the player goes there.
 type Chunk = { x: number, z: number, sections: { [number]: buffer }, low: number, floor: number? }
 type Guess = { truth: number, expires: number }
@@ -24,7 +28,7 @@ type Guess = { truth: number, expires: number }
 local World = {}
 World.__index = World
 export type World = typeof(setmetatable(
-	{} :: { looks: { [number]: Look }, chunks: { [string]: Chunk }, guesses: { [string]: Guess }, bumps: { Box } },
+	{} :: { looks: { [number]: Look }, chunks: { [string]: Chunk }, guesses: { [string]: Guess }, bumps: { Box }, crowd: { { number } } }, -- crowd: who pushes others away: x, y, z, half how wide, how tall, 1 only from above
 	World
 ))
 
@@ -42,14 +46,17 @@ local function boxes(raw: any): { Box }
 	return list
 end
 
+local SIDES = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } }
 local UNSEEN: { [string]: boolean } = { barrier = true, light = true, structure_void = true, moving_piston = true }
+
+local TOUCH: { [string]: boolean } = { cobweb = true, sweet_berry_bush = true, powder_snow = true, bubble_column = true, honey_block = true }
 
 local function key(x: number, z: number): string
 	return x .. "," .. z
 end
 
 function World.new(): World
-	return setmetatable({ looks = {}, chunks = {}, guesses = {}, bumps = {} }, World)
+	return setmetatable({ looks = {}, chunks = {}, guesses = {}, bumps = {}, crowd = {} }, World)
 end
 
 -- The section wire format is in docs/protocol.md: a palette, then runs in y, z, x order.
@@ -97,6 +104,11 @@ function World.addLooks(self: World, states: { [string]: any })
 			solid = solid,
 			seen = seen,
 			unseen = UNSEEN[s.n],
+			slip = s.sl,
+			drag = s.sp,
+			jump = s.j,
+			bounce = s.bo,
+			touch = TOUCH[s.n],
 		} :: Look
 	end
 end
@@ -223,18 +235,152 @@ function World.fluid(self: World, x: number, y: number, z: number): (string?, nu
 	return look.fluid, (if level == 0 or level >= 8 then 8 else 8 - level) / 9, level == 0
 end
 
+-- Whether it has a side that covers its whole block. d is 1 or -1, along x or z
+local function sturdy(look: Look, dx: number, dz: number): boolean
+	if string.find(look.name, "^ice$") or look.name == "frosted_ice" then return false end
+	for _, b in look.solid do
+		if b[2] > 0 or b[5] < 1 then continue end
+		if dx ~= 0 and b[3] <= 0 and b[6] >= 1 and (if dx > 0 then b[4] >= 1 else b[1] <= 0) then return true end
+		if dz ~= 0 and b[1] <= 0 and b[4] >= 1 and (if dz > 0 then b[6] >= 1 else b[3] <= 0) then return true end
+	end
+	return false
+end
+
+-- Which way the fluid in a block flows
+function World.flow(self: World, x: number, y: number, z: number): (number, number, number)
+	local look = self:look(self:get(x, y, z) or 0)
+	local kind = look.fluid
+	if not kind then return 0, 0, 0 end
+	local function own(ax: number, ay: number, az: number): (number?, Look) -- how high it is by itself; nil if it's another fluid
+		local l = self:look(self:get(ax, ay, az) or 0)
+		if l.fluid and l.fluid ~= kind then return nil, l end
+		if not l.fluid then return 0, l end
+		local level = if l.name == kind then tonumber(string.match(l.properties or "", "level=(%d+)")) or 0 else 0
+		return (if level == 0 or level >= 8 then 8 else 8 - level) / 9, l
+	end
+	local mine = own(x, y, z) :: number
+	local fx, fz = 0, 0
+	for _, d in SIDES do
+		local high, l = own(x + d[1], y, z + d[2])
+		if not high then continue end
+		local distance = 0
+		if high == 0 then
+			if (#l.solid == 0 or l.name == "cobweb") and not string.find(l.name, "sign$") then
+				local below = own(x + d[1], y - 1, z + d[2])
+				if below and below > 0 then distance = mine - (below - 8 / 9) end
+			end
+		else distance = mine - high end
+		fx += d[1] * distance
+		fz += d[2] * distance
+	end
+	local long = math.sqrt(fx * fx + fz * fz)
+	if long < 1e-5 then fx, fz = 0, 0 else fx, fz = fx / long, fz / long end
+	local level = if look.name == kind then tonumber(string.match(look.properties or "", "level=(%d+)")) or 0 else 0
+	if level >= 8 then
+		for _, d in SIDES do
+			for up = 0, 1 do
+				local l = self:look(self:get(x + d[1], y + up, z + d[2]) or 0)
+				if l.fluid ~= kind and sturdy(l, d[1], d[2]) then
+					long = math.sqrt(fx * fx + fz * fz + 36)
+					return fx / long, -6 / long, fz / long
+				end
+			end
+		end
+	end
+	return fx, 0, fz
+end
+
+-- How deep a body stands in water and in lava, and what their currents add to `v`, how it moves.
+-- Players are carried more slowly where currents meet. still: nothing carries it
+function World.current(self: World, v: { x: number, y: number, z: number }, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, feet: number, player: boolean, still: boolean, hot: boolean): (number, number)
+	local depth: { [string]: number }, flows: { [string]: { number } } = { water = 0, lava = 0 }, {}
+	for x = math.floor(x0), math.ceil(x1) - 1 do
+		for y = math.floor(y0), math.ceil(y1) - 1 do
+			for z = math.floor(z0), math.ceil(z1) - 1 do
+				local fluid, high = self:fluid(x, y, z)
+				if not fluid or y + high < y0 then continue end
+				local deep = math.max(depth[fluid], y + high - feet)
+				depth[fluid] = deep
+				if still then continue end
+				local fx, fy, fz = self:flow(x, y, z)
+				local part, sum = if deep < 0.4 then deep else 1, flows[fluid] or { 0, 0, 0, 0 }
+				flows[fluid] = sum
+				sum[1] += fx * part
+				sum[2] += fy * part
+				sum[3] += fz * part
+				sum[4] += 1
+			end
+		end
+	end
+	for fluid, sum in flows do
+		local long = math.sqrt(sum[1] ^ 2 + sum[2] ^ 2 + sum[3] ^ 2)
+		if long < 0.0031623 then continue end
+		local by = (if fluid == "water" then 0.014 elseif hot then 0.007 else 0.0023333333333333335) / (if player then sum[4] else long)
+		if math.abs(v.x) < 0.003 and math.abs(v.z) < 0.003 and long * by < 0.0045 then by = 0.0045 / long end
+		v.x += sum[1] * by
+		v.y += sum[2] * by
+		v.z += sum[3] * by
+	end
+	return depth.water, depth.lava
+end
+
+-- What those who stand in the same place as a body add to how it moves
+function World.shove(self: World, v: { x: number, y: number, z: number }, at: { x: number, y: number, z: number }, half: number, tall: number)
+	for _, b in self.crowd do
+		local dx, dz = at.x - b[1], at.z - b[3]
+		local far = math.max(math.abs(dx), math.abs(dz))
+		if far < 0.01 or math.abs(dx) >= half + b[4] or math.abs(dz) >= half + b[4] or at.y >= b[2] + b[5] or at.y + tall <= b[2] or (b[6] == 1 and at.y > b[2]) then continue end
+		local root = math.sqrt(far)
+		local by = math.min(1, 1 / root) * 0.05 / root
+		v.x += dx * by
+		v.z += dz * by
+	end
+end
+
+-- Whether any block in a space has a fluid
+function World.wet(self: World, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean
+	for y = math.floor(y0), math.ceil(y1) - 1 do
+		for z = math.floor(z0), math.ceil(z1) - 1 do
+			for x = math.floor(x0), math.ceil(x1) - 1 do
+				if self:look(self:get(x, y, z) or 0).fluid then return true end
+			end
+		end
+	end
+	return false
+end
+
+-- Whether there's no air in it
+function World.chokes(self: World, x: number, y: number, z: number): boolean
+	local look = self:look(self:get(x, y, z) or 0)
+	return look.opaque and look.solid == FULL and not string.find(look.name, "leaves$")
+end
+
+local PLATE: { Box } = { { 0, 0, 0, 1, 2 / 16, 1 } }
+local SUNK: { Box } = { { 0, 0, 0, 1, 0.9, 1 } }
+
+-- What's solid in one block, from its own corner
+function World.body(self: World, x: number, y: number, z: number, who: Who?): { Box }
+	local look = self:look(self:get(x, y, z) or 0)
+	if who then
+		if look.name == "scaffolding" then
+			if who.feet > y + 1 - 1e-5 and not who.sneak then return look.solid end
+			return if who.feet > y - 1e-5 and string.find(look.properties or "", "bottom=true", 1, true) and not string.find(look.properties or "", "distance=0", 1, true) then PLATE else NONE
+		elseif look.name == "powder_snow" then
+			return if who.fall > 2.5 then SUNK elseif who.boots and not who.sneak and who.feet > y + 1 - 1e-5 then FULL else NONE
+		end
+	end
+	return look.solid
+end
+
 -- Every box you could bump into inside the given space.
-function World.solids(self: World, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): { Box }
+function World.solids(self: World, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, who: Who?): { Box }
 	local list = {}
 	-- One block lower than asked: fences and walls are taller than their block.
 	for y = math.floor(y0) - 1, math.floor(y1) do
 		for z = math.floor(z0), math.floor(z1) do
 			for x = math.floor(x0), math.floor(x1) do
-				local state = self:get(x, y, z)
-				if state and state ~= 0 then
-					for _, b in self:look(state).solid do
-						table.insert(list, { x + b[1], y + b[2], z + b[3], x + b[4], y + b[5], z + b[6] })
-					end
+				for _, b in self:body(x, y, z, who) do
+					table.insert(list, { x + b[1], y + b[2], z + b[3], x + b[4], y + b[5], z + b[6] })
 				end
 			end
 		end

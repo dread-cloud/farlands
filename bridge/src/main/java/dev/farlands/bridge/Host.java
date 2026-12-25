@@ -228,8 +228,11 @@ public final class Host {
         outbox.add(null, "{\"t\":\"block\",\"w\":" + quote(world) + ",\"b\":[" + x + "," + y + "," + z + "," + state + "]}");
     }
 
-    /** @param user the Roblox user id, if it's one of ours; otherwise 0 */
-    public synchronized void spawn(String player, String world, int entity, String type, String name, long user, float width, float height, Spot at) {
+    /**
+     * @param user the Roblox user id, if it's one of ours; otherwise 0
+     * @param pushes 1 if it pushes others out of its place, 2 if it only does so from above, otherwise 0
+     */
+    public synchronized void spawn(String player, String world, int entity, String type, String name, long user, int pushes, float width, float height, Spot at) {
         Entity e = entities.computeIfAbsent(entity, k -> new Entity());
         boolean first = e.viewers.isEmpty();
         e.viewers.put(player, at);
@@ -241,6 +244,7 @@ public final class Host {
         o.addProperty("k", type);
         if (name != null) o.addProperty("n", name);
         if (user != 0) o.addProperty("u", user);
+        if (pushes != 0) o.addProperty("x", pushes);
         o.addProperty("wide", width);
         o.addProperty("tall", height);
         outbox.add(null, o.toString());

@@ -166,7 +166,7 @@ function Controls.moves(self: Controls, holdUses: boolean): Moves
 	return {
 		forward = forward, left = -move.X, jump = jump, twice = twice,
 		sneak = sneak,
-		sprint = not sneak and forward > 0 and (self.sprinting or key(Enum.KeyCode.LeftControl) or (self:device() == "touch" and forward > 0.9)),
+		sprint = forward > 0 and (self.sprinting or key(Enum.KeyCode.LeftControl) or (self:device() == "touch" and forward > 0.9)),
 	}
 end
 

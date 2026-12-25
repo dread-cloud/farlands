@@ -117,7 +117,7 @@ class GatewayTest {
         com.google.gson.JsonObject baby = new com.google.gson.JsonObject();
         baby.addProperty("b", 1);
         for (String who : new String[]{"1", "2"}) {
-            host.spawn(who, "w", 9, "player", "Al", 77, 0.6f, 1.8f, at);
+            host.spawn(who, "w", 9, "player", "Al", 77, 1, 0.6f, 1.8f, at);
             host.look(who, 9, baby);
             host.look(who, 9, baby);
             host.act(who, 9, 2);

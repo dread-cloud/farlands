@@ -16,7 +16,7 @@ local World = require("../src/shared/World")
 
 local url, secret = process.args[1], process.args[2]
 local first, count, seconds = tonumber(process.args[3] or 700000001) :: number, tonumber(process.args[4] or 1) :: number, tonumber(process.args[5] or 0) :: number
-local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding
+local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move
 local SERVER = `lune-test-{os.time()}-{math.random(1e6, 9e6)}`
 local bytesIn, requests, slowest = 0, 0, 0
 
@@ -108,7 +108,10 @@ local replicator = Replicator.new(function(id, kind, payload)
 	elseif kind == "choices" then c.choices = payload
 	elseif kind == "book" then c.book = payload
 	elseif kind == "able" then c.able = payload
-	elseif kind == "pace" then c.pace = { speed = payload.speed, fly = 0.05, jump_boost = payload.jump_boost, levitation = payload.levitation, slow_falling = payload.slow_falling, glider = payload.glider, rockets = payload.rockets }
+	elseif kind == "pace" then
+		payload.fly = 0.05
+		c.pace = payload
+	elseif kind == "spin" then c.state = Physics.riptide(c.state, c.yaw, c.pitch, payload.strength, c.world)
 	elseif kind == "glide" then
 		if payload.on then c.state.gliding = true
 		elseif payload.n == c.glides then
@@ -158,9 +161,10 @@ task.spawn(function()
 	while running do
 		for _, c in clients do
 			if c.state then
-				c.world.bumps = {}
+				c.world.bumps, c.world.crowd = {}, {}
 				for id, e in c.entities do
 					if c.gone[id] or (c.mount and c.mount.e == id) then continue end
+					if e.x then table.insert(c.world.crowd, { e.at[1], e.at[2], e.at[3], e.wide / 2 + (if e.x == 2 then 0.2 else 0), e.tall, if e.x == 2 then 1 else 0 }) end
 					table.insert(c.world.bumps, World.bump(e.k, e.at, e.wide, e.tall, c.state.position.y))
 				end
 			end
@@ -191,7 +195,7 @@ task.spawn(function()
 					push(c, { "glide", c.glides })
 				end
 				local p = s.position
-				push(c, { "move", p.x, p.y, p.z, c.yaw, c.pitch, (if s.onGround then 1 else 0) + (if c.sneak then 2 else 0) + (if c.sprint then 4 else 0) + (if s.blocked then 8 else 0) })
+				push(c, { "move", p.x, p.y, p.z, c.yaw, c.pitch, (if s.onGround then 1 else 0) + (if c.sneak then 2 else 0) + (if s.sprint then 4 else 0) + (if s.blocked then 8 else 0) })
 				replicator:moved(c.id, p.x, p.y, p.z)
 			end
 		end
@@ -332,11 +336,6 @@ elseif count == 1 then
 		play(me.bag:close())
 		task.wait(0.4)
 	end
-	if part == 5 then
-	-- Gliding
-	console(`fill {ox - 8} -60 -5 {ox + 8} -30 60 air`)
-	console(`fill {ox - 8} -61 -5 {ox + 8} -61 60 stone`)
-	console("clear " .. mc)
 	-- Asks the server itself, until it agrees
 	local function told(what: string, test: () -> string)
 		local had, asked = total("paper"), 0
@@ -348,6 +347,132 @@ elseif count == 1 then
 			return total("paper") > had
 		end)
 	end
+	-- They're moved there, and stand or fall
+	local put = 0
+	local function go(x: number, y: number, z: number, yaw: number?, pitch: number?)
+		me.yaw, me.pitch = yaw or 0, pitch or 0
+		me.forward, me.jump, me.sneak, me.sprint = 0, false, false, false
+		local before = me.teleports
+		console(`tp {mc} {ox + x} {y} {z} {me.yaw} {me.pitch}`)
+		wait("is put there", 4, function() return me.teleports > before end)
+		put = me.teleports
+	end
+	local function agreed(what: string)
+		task.wait(0.3)
+		assert(me.teleports == put, `the server didn't agree about {what}: {me.teleports - put}`)
+	end
+	if part == 6 then
+	-- All the ways to move
+	console("clear " .. mc)
+	console(`effect clear {mc}`)
+	for _, c in {
+		"-8 -60 -5 8 -20 45 air", "-8 -61 -5 8 -61 45 stone",
+		"-3 -60 2 3 -57 31 glass", "-2 -60 3 2 -57 30 water", -- a pool
+		"-7 -60 2 -5 -59 16 glass", "-6 -60 3 -6 -59 15 air", "-6 -60 3 -6 -60 3 water", -- a stream
+		"5 -60 2 7 -52 4 glass", "6 -60 3 6 -52 3 water", "6 -61 3 6 -61 3 soul_sand", -- a bubble column
+		"5 -60 8 7 -60 10 slime_block", "5 -60 13 5 -50 13 honey_block",
+		"5 -60 17 7 -58 19 powder_snow", "6 -60 23 6 -57 23 scaffolding",
+	} do
+		local n = string.split(c, " ")
+		console(`fill {ox + tonumber(n[1]) :: number} {n[2]} {n[3]} {ox + tonumber(n[4]) :: number} {n[5]} {n[6]} {n[7]}`)
+	end
+	go(0.5, -58.5, 4.5)
+	wait("is in the water", 4, function() return me.state.wet end)
+	me.forward, me.sprint = 1, true
+	wait("swims", 3, function() return me.state.swimming and me.state.pose == "swim" end)
+	told("the server says so too", function() return `as @a[name="{mc}"] if predicate \{type:"minecraft:entity_properties",entity:"this",predicate:\{flags:\{is_swimming:true\}\}\}` end)
+	local from, t = me.state.position.z, os.clock()
+	task.wait(1.5)
+	local speed = (me.state.position.z - from) / (os.clock() - t)
+	assert(speed > 3.3 and speed < 4, `fast: {speed}`)
+	me.pitch = -60
+	wait("and up out of it", 5, function() return not me.state.swimming end)
+	agreed("swimming")
+	go(-5.5, -60, 4.5)
+	from = me.state.position.z
+	wait("the stream carries them", 8, function() return me.state.position.z > from + 3 end)
+	agreed("the stream")
+	go(6.5, -58, 3.5)
+	local high = -100
+	wait("bubbles throw them out", 8, function()
+		high = math.max(high, me.state.position.y)
+		return high > -50.5
+	end)
+	agreed("bubbles")
+	go(6.5, -52, 9.5)
+	high = -100
+	wait("falls on slime", 4, function() return me.state.position.y < -58.5 end)
+	wait("and bounces", 4, function()
+		high = math.max(high, me.state.position.y)
+		return high > -55
+	end)
+	assert(me.health == 20, "it doesn't hurt")
+	agreed("bouncing")
+	go(6.31, -51, 13.5, 90)
+	me.forward = 1
+	task.wait(1.2)
+	local v = me.state.velocity.y
+	assert(not me.state.onGround and v > -0.14 and v < -0.12, `honey holds them: {v}`)
+	agreed("honey")
+	go(6.5, -57, 18.5)
+	wait("sinks into powder snow", 8, function() return me.state.position.y < -58 and me.state.snow end)
+	agreed("snow")
+	console(`item replace entity {mc} armor.feet with leather_boots[enchantments=\{soul_speed:3,depth_strider:3\}]`)
+	wait("wears the boots", 4, function() return me.pace.boots and me.pace.water_movement_efficiency end)
+	go(6.5, -56.5, 18.5)
+	wait("stands on it with them", 4, function() return me.state.onGround and me.state.position.y == -57 end)
+	agreed("standing on snow")
+	go(0.5, -58, 4.5)
+	me.forward, me.sprint = 1, false
+	task.wait(1.5)
+	from = me.state.position.z
+	task.wait(1)
+	assert(me.state.position.z - from > 2.6, `Depth Strider: {me.state.position.z - from}`)
+	agreed("Depth Strider")
+	console(`effect give {mc} dolphins_grace 20 0 true`)
+	wait("gets a dolphin's help", 4, function() return me.pace.dolphins_grace end)
+	go(0.5, -58, 4.5)
+	me.forward, me.sprint = 1, true
+	task.wait(2)
+	assert(me.state.position.z > 18, `very fast: {me.state.position.z}`)
+	agreed("a dolphin")
+	console("effect clear " .. mc)
+	go(6.5, -60, 22.4)
+	me.forward = 1
+	wait("walks into scaffolding", 3, function() return me.state.position.z > 23.3 end)
+	me.forward, me.jump = 0, true
+	wait("climbs it", 8, function() return me.state.position.y >= -56 end)
+	me.forward, me.jump = 0, false
+	wait("and stands on it", 3, function() return me.state.onGround and me.state.position.y == -56 end)
+	me.sneak = true
+	wait("sinks when they sneak", 6, function() return me.state.position.y < -58 end)
+	agreed("scaffolding")
+	go(-5.5, -60, 24.5)
+	console(`summon cow {ox - 5.2} -60 24.7 \{NoAI:1b,Silent:1b\}`)
+	wait("a cow makes them move over", 5, function() return me.state.position.x < ox - 5.9 end)
+	agreed("the cow")
+	console(`kill @e[type=cow,distance=..60,x={ox},y=-60,z=20]`)
+	console(`item replace entity {mc} hotbar.0 with trident[enchantments=\{riptide:2\}]`)
+	wait("has a trident", 4, function() return has(0, "trident") end)
+	push(me, { "slot", 0 })
+	go(0.5, -58, 8.5, 0, -50)
+	push(me, { "item" })
+	wait("aims slowly", 4, function() return me.pace.using end)
+	task.wait(0.8)
+	push(me, { "release" })
+	wait("the trident pulls them out", 4, function()
+		high = me.state.position.y
+		return me.state.pose == "spin" or me.state.spin > 0
+	end)
+	wait("high up", 3, function() return me.state.position.y > -54 end)
+	wait("and down again", 8, function() return me.state.onGround or me.state.fluid ~= nil end)
+	agreed("the trident")
+	print("MOVED")
+	elseif part == 5 then
+	-- Gliding
+	console(`fill {ox - 8} -60 -5 {ox + 8} -30 60 air`)
+	console(`fill {ox - 8} -61 -5 {ox + 8} -61 60 stone`)
+	console("clear " .. mc)
 	local function flies(yes: boolean): string return `{if yes then "if" else "unless"} entity @a[name="{mc}",nbt=\{FallFlying:1b\}]` end
 	local function up(height: number, pitch: number, z: number?)
 		me.pitch, me.yaw, me.jump = pitch, 0, false

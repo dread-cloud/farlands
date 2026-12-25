@@ -75,6 +75,9 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.*;
  * session's own thread; inputs are played back one server tick at a time by {@link #tick()}.
  */
 final class MinecraftSession extends SessionAdapter implements PlayerLink {
+    /** What changes how they move, and how it usually is. */
+    private static final Map<String, Double> USUAL = Map.of("gravity", 0.08, "jump_strength", 0.42, "step_height", 0.6, "sneaking_speed", 0.3, "movement_efficiency", 0d,
+            "water_movement_efficiency", 0d, "friction_modifier", 1d, "air_drag_modifier", 1d, "bounciness", 0d);
     /** More waiting movement than this and we play two per tick to catch up (Paper allows short bursts). */
     private static final Set<String> ANNOUNCERS = Set.of("Server", "Rcon", "@");
     private static final int BACKLOG = 6;
@@ -93,6 +96,9 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private double speed = USUAL_SPEED;
     private final Map<Effect, Integer> effects = new ConcurrentHashMap<>(); // and how strong, from 1
     private volatile boolean paced; // either changed
+    private final Map<String, Double> attributes = new ConcurrentHashMap<>(); // the ones that aren't as usual
+    private volatile boolean busy; // eating, drawing a bow and so on, which slows them down
+    private boolean shod; // walks on powder snow; only used by tick()
     private boolean winged; // wears something to glide with; only used by tick()
     private int pulled; // by how many rockets
     private volatile String bar; // the line above the quick bar, if it's new
@@ -123,6 +129,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private Direction digFace;
     private int digTicks = -1; // -1: not known yet
 
+    private boolean spinning; // with a trident
     private boolean gliding; // as the server last said
     private int glides; // which time it is; the game counts them
     private int asked; // for how many more ticks the server may think about their wish to glide
@@ -196,18 +203,23 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         riding(); // they may have put the stick away
         windows.flush();
         showBar();
-        boolean wings = windows.glides();
+        boolean wings = windows.glides(), boots = windows.snowshoes();
         int rockets = creatures.rockets();
-        if (!paced && wings == winged && rockets == pulled) return;
+        if (!paced && wings == winged && boots == shod && rockets == pulled) return;
         paced = false;
         winged = wings;
+        shod = boots;
         pulled = rockets;
         JsonObject e = new JsonObject();
         e.addProperty("speed", Math.round(speed * 1e5) / 1e5);
-        for (var effect : List.of(Effect.JUMP_BOOST, Effect.LEVITATION, Effect.SLOW_FALLING)) {
+        for (var effect : List.of(Effect.JUMP_BOOST, Effect.LEVITATION, Effect.SLOW_FALLING, Effect.DOLPHINS_GRACE)) {
             Integer power = effects.get(effect);
             if (power != null) e.addProperty(effect.name().toLowerCase(Locale.ROOT), power);
         }
+        attributes.forEach(e::addProperty);
+        if (busy) e.addProperty("using", 0.2);
+        if (boots) e.addProperty("boots", 1);
+        if (world.endsWith("the_nether")) e.addProperty("hot", 1);
         if (wings) e.addProperty("glider", 1);
         if (rockets > 0) e.addProperty("rockets", rockets);
         host.tell(id, "pace", e, true);
@@ -432,6 +444,14 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             case ClientboundUpdateAttributesPacket p -> {
                 if (p.getEntityId() != entityId) return;
                 for (Attribute a : p.getAttributes()) if (Creatures.is(a, AttributeType.Builtin.MOVEMENT_SPEED)) speed = Creatures.value(a, SPRINTING);
+                else {
+                    String name = a.getType().getIdentifier().value();
+                    Double usual = USUAL.get(name);
+                    if (usual == null) continue;
+                    double v = Math.round(Creatures.value(a, SPRINTING) * 1e5) / 1e5;
+                    if (Math.abs(v - usual) < 1e-4) attributes.remove(name);
+                    else attributes.put(name, v);
+                }
                 paced = true;
             }
             case ClientboundUpdateMobEffectPacket p -> {
@@ -510,6 +530,17 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     /** What the server says about the player themselves. */
     private void own(ClientboundSetEntityDataPacket p) {
         for (EntityMetadata<?, ?> m : p.getMetadata()) {
+            if (m.getId() == plugin.blocks().hands && m.getValue() instanceof Byte b) {
+                boolean now = (b & 1) != 0 && !windows.pokes(held), spins = (b & 4) != 0;
+                if (now != busy) paced = true;
+                busy = now;
+                if (spins && !spinning) {
+                    JsonObject e = new JsonObject();
+                    e.addProperty("strength", 0.75 + 0.75 * windows.magic("Riptide", held));
+                    host.tell(id, "spin", e, true);
+                }
+                spinning = spins;
+            }
             if (m.getId() != plugin.blocks().flags || !(m.getValue() instanceof Byte b)) continue;
             synchronized (inputs) {
                 boolean now = (b & 0x80) != 0;

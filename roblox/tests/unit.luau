@@ -129,7 +129,7 @@ check("aims through water", (Aim.find(w, { 0.5, 2.62, 0.5 }, { 0, 0, 1 }, 4.5) :
 
 -- Flying, climbing, effects
 local air = flat()
-air:addLooks({ ["7"] = { n = "ladder", c = 0, b = { 0, 0, 0, 3, 16, 16 } }, ["8"] = { n = "cobweb", c = 0, b = 0 }, ["9"] = { n = "soul_sand", c = 0, o = 1, b = 1 } })
+air:addLooks({ ["7"] = { n = "ladder", c = 0, b = { 0, 0, 0, 3, 16, 16 } }, ["8"] = { n = "cobweb", c = 0, b = 0 }, ["9"] = { n = "soul_sand", c = 0, sp = 0.4, o = 1, b = 1 } })
 local PACE = { speed = 0.1, fly = 0.05 }
 local function go(from: any, change: any, ticks: number, pace: any?): any
 	local s = from
@@ -225,6 +225,96 @@ do
 	check("until they're out", fly(under, { forward = 1 }, 80).tall == 1.8)
 end
 
+-- Water and special blocks
+do
+	local pond = World.new()
+	pond:addLooks(LOOKS)
+	pond:addLooks({
+		["7"] = { n = "water", p = "level=2", c = 0, f = "water", b = 0 }, ["8"] = { n = "water", p = "level=8", c = 0, f = "water", b = 0 }, ["9"] = { n = "slime_block", c = 0, b = 1, sl = 0.8, bo = 1 },
+		["10"] = { n = "bubble_column", p = "drag=false", c = 0, f = "water", b = 0 }, ["11"] = { n = "powder_snow", c = 0, b = 0 }, ["12"] = { n = "honey_block", c = 0, b = { 1, 0, 1, 15, 15, 15 }, sp = 0.4, j = 0.5 },
+		["13"] = { n = "scaffolding", p = "bottom=false,distance=0", c = 0, b = { 0, 14, 0, 16, 16, 16 } }, ["14"] = { n = "sweet_berry_bush", c = 0, b = 0 },
+	})
+	for x = -1, 1 do for z = -1, 4 do pond:addChunk(x, z, { FLOOR }) end end
+	local function fill(state: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number)
+		for x = x0, x1 do for y = y0, y1 do for z = z0, z1 do pond:set(x, y, z, state) end end end
+	end
+	local function at(x: number, y: number, z: number): any return Physics.start({ x = x, y = y, z = z }) end
+	local function step(from: any, change: any, ticks: number, pace: any?): any
+		for _ = 1, ticks do from = Physics.step(from, input(change), pond, pace) end
+		return from
+	end
+	fill(4, -3, 1, 0, 3, 5, 40)
+	local swims = step(at(0.5, 3, 1.5), { forward = 1, sprint = true }, 60)
+	check("sprinting under water swims", swims.swimming and swims.pose == "swim" and near(Physics.eye(swims), 0.4))
+	check("3.92 blocks a second", near((step(swims, { forward = 1, sprint = true }, 1).position.z - swims.position.z) * 20, 3.92, 0.01), (step(swims, { forward = 1, sprint = true }, 1).position.z - swims.position.z) * 20)
+	check("down where they look", step(swims, { forward = 1, sprint = true, pitch = 60 }, 10).position.y < swims.position.y - 0.5)
+	check("stops when they do", not step(swims, {}, 2).swimming)
+	check("not while only wading", not step(at(0.5, 5.2, 1.5), { forward = 1, sprint = true }, 2).swimming)
+	check("Depth Strider", step(at(0.5, 3, 1.5), { forward = 1 }, 40, { speed = 0.1, fly = 0.05, water_movement_efficiency = 1 }).position.z > step(at(0.5, 3, 1.5), { forward = 1 }, 40).position.z * 1.3)
+	local fx, fy, fz = pond:flow(0, 3, 5)
+	check("a lake is still", fx == 0 and fy == 0 and fz == 0)
+	fill(0, -5, 1, 0, 5, 6, 60)
+	fill(1, -1, 1, 0, 1, 1, 10)
+	fill(4, 0, 1, 1, 0, 1, 1)
+	fill(7, 0, 1, 2, 0, 1, 2)
+	fx, fy, fz = pond:flow(0, 1, 1)
+	check("a stream flows on", fx == 0 and fz == 1, `{fx} {fz}`)
+	check("and carries them", step(at(0.5, 1, 1.5), {}, 40).position.z > 2)
+	fill(8, 0, 2, 5, 0, 2, 5)
+	fill(1, 1, 2, 5, 1, 2, 5)
+	fx, fy = pond:flow(0, 2, 5)
+	check("a fall pulls down", fy < -0.9, fy)
+	fill(0, -5, 1, 0, 5, 6, 60)
+	fill(9, 0, 1, 0, 0, 1, 0)
+	local function highest(from: any, change: any, ticks: number): number
+		local most = -math.huge
+		for _ = 1, ticks do
+			from = step(from, change, 1)
+			if from.velocity.y > 0 then most = math.max(most, from.position.y) end
+		end
+		return most
+	end
+	local back = highest(at(0.5, 8, 0.5), {}, 60)
+	check("slime throws them back", back > 5.5 and back < 8, back)
+	check("not when they sneak", highest(at(0.5, 8, 0.5), { sneak = true }, 60) < 2.1)
+	fill(10, 0, 1, 0, 0, 6, 0)
+	check("bubbles lift", highest(at(0.5, 1, 0.5), {}, 60) > 7.5, highest(at(0.5, 1, 0.5), {}, 60))
+	fill(0, 0, 1, 0, 0, 6, 0)
+	fill(11, 0, 1, 0, 0, 3, 0)
+	local sunk = step(at(0.5, 3.5, 0.5), {}, 10)
+	check("they sink into powder snow", sunk.position.y < 3.5 and sunk.position.y > 1 and sunk.snow, sunk.position.y)
+	check("not with leather boots", step(at(0.5, 4.2, 0.5), {}, 20, { speed = 0.1, fly = 0.05, boots = 1 }).position.y == 4)
+	fill(0, 0, 1, 0, 0, 3, 0)
+	fill(12, 0, 1, 0, 0, 12, 0)
+	local slides = step(at(-0.24, 12, 0.5), { forward = 1, yaw = -90 }, 20)
+	check("honey lets them down slowly", near(slides.velocity.y, -0.1274, 1e-4), slides.velocity.y)
+	fill(0, 0, 1, 0, 0, 12, 0)
+	fill(13, 0, 1, 0, 0, 3, 0)
+	local inside = step(at(0.5, 1, 0.5), { jump = true }, 40)
+	check("up through scaffolding", inside.position.y > 3.5, inside.position.y)
+	check("it holds them", step(at(0.5, 4.5, 0.5), {}, 40).position.y == 4)
+	check("until they sneak", step(at(0.5, 4.5, 0.5), { sneak = true }, 40).position.y < 3)
+	fill(0, 0, 1, 0, 0, 12, 0)
+	local free, slowed = step(at(0.5, 1, 1.5), { forward = 1 }, 40), nil
+	fill(14, -1, 1, 0, 1, 1, 12)
+	slowed = step(at(0.5, 1, 1.5), { forward = 1 }, 40)
+	check("bushes slow them", slowed.position.z - 1.5 < (free.position.z - 1.5) * 0.7)
+	fill(0, -1, 1, 0, 1, 1, 12)
+	pond.crowd = { { 0.3, 1, 1.5, 0.45, 1.4, 0 } }
+	check("a cow in the same place pushes them away", step(at(0.5, 1, 1.5), {}, 20).position.x > 0.8, step(at(0.5, 1, 1.5), {}, 20).position.x)
+	pond.crowd = {}
+	local thrown = Physics.riptide(step(at(0.5, 1, 1.5), {}, 5), 0, -45, 2.25, pond)
+	check("a trident throws them", near(thrown.position.y, 2.2) and thrown.spin == 20 and step(thrown, {}, 10).position.y > 9 and step(thrown, {}, 1).pose == "spin", step(thrown, {}, 10).position.y)
+	check("out of a wall", (function()
+		fill(1, 2, 1, 1, 2, 2, 1)
+		return step(at(1.9, 1, 1.5), {}, 10).position.x < 1.75
+	end)())
+	check("diagonally they sneak faster than straight", (function()
+		local a, b = step(at(-5, 1, 1.5), { forward = 1, sneak = true }, 20), step(at(-5, 1, 1.5), { forward = 1, left = 1, sneak = true }, 20)
+		return math.sqrt((b.position.x + 5) ^ 2 + (b.position.z - 1.5) ^ 2) > (a.position.z - 1.5) * 1.3
+	end)())
+end
+
 -- Mesher: every visible block covered once, nothing else
 w = flat()
 for i, p in { { 2, 1, 2, 1 }, { 3, 1, 2, 1 }, { 2, 2, 2, 1 }, { 8, 1, 8, 2 }, { 9, 1, 9, 5 } } do
@@ -262,7 +352,7 @@ check("a hole in the ground is noticed", w:floor(0, 0) == 0)
 do
 	local land = World.new()
 	land:addLooks(LOOKS)
-	land:addLooks({ ["7"] = { n = "blue_ice", c = 0, o = 1, b = 1 }, ["8"] = { n = "lava", p = "level=0", c = 0, f = "lava", b = 0 }, ["9"] = { n = "water", p = "level=4", c = 0, f = "water", b = 0 } })
+	land:addLooks({ ["7"] = { n = "blue_ice", c = 0, sl = 0.989, o = 1, b = 1 }, ["8"] = { n = "lava", p = "level=0", c = 0, f = "lava", b = 0 }, ["9"] = { n = "water", p = "level=4", c = 0, f = "water", b = 0 } })
 	for x = -2, 2 do for z = -2, 30 do land:addChunk(x, z, { FLOOR }) end end
 	local function fill(state: number, y0: number, y1: number, z0: number, z1: number)
 		for y = y0, y1 do for z = z0, z1 do for x = -3, 3 do land:set(x, y, z, state) end end end

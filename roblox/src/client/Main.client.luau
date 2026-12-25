@@ -57,6 +57,11 @@ local driven: Ride.State? = nil -- and if they steer it, how it moves
 local was: Ride.State? = nil -- a tick ago
 local shownYaw: number? = nil -- which way it faced in the last picture
 local charging = false
+-- Which way they look, as Minecraft says it
+local function looking(): (number, number)
+	local look = (workspace.CurrentCamera :: Camera).CFrame.LookVector
+	return math.deg(math.atan2(-look.X, look.Z)), -math.deg(math.asin(math.clamp(look.Y, -1, 1)))
+end
 local glides, aloft = 0, false -- how often they spread their wings; whether the server says they fly before we know where
 local soared = 0 -- for how many ticks
 local eyes, eyesWere = Physics.EYE, Physics.EYE -- how high the camera is
@@ -296,7 +301,7 @@ local on: { [string]: (any) -> () } = {
 		entities:clear()
 		entities.me = w.e
 		getOff()
-		pace.jump_boost, pace.levitation, pace.slow_falling, pace.glider, pace.rockets = nil, nil, nil, nil, nil
+		pace = { speed = pace.speed, fly = pace.fly }
 		aloft = false
 		talk:hide()
 		window.book = nil
@@ -334,7 +339,14 @@ local on: { [string]: (any) -> () } = {
 		if state and v and not mount then state.velocity = if p.more then { x = v.x + p.v[1], y = v.y + p.v[2], z = v.z + p.v[3] } else { x = p.v[1], y = p.v[2], z = p.v[3] } end
 	end,
 	pace = function(p)
-		pace = { speed = p.speed, fly = pace.fly, jump_boost = p.jump_boost, levitation = p.levitation, slow_falling = p.slow_falling, glider = p.glider, rockets = p.rockets }
+		p.fly = pace.fly
+		pace = p
+	end,
+	spin = function(s) -- a trident with Riptide throws them
+		if state and not mount then
+			local yaw, pitch = looking()
+			state = Physics.riptide(state, yaw, pitch, s.strength, world)
+		end
 	end,
 	able = function(a)
 		creative, mayFly, flying = a.creative, a.may, a.flying
@@ -520,8 +532,7 @@ local function step(now: number)
 	if s then
 		local held = item()
 		local moves = controls:moves(held ~= nil and held[4] == 1)
-		local look = (workspace.CurrentCamera :: Camera).CFrame.LookVector
-		local yaw, pitch = math.deg(math.atan2(-look.X, look.Z)), -math.deg(math.asin(math.clamp(look.Y, -1, 1)))
+		local yaw, pitch = looking()
 		local sprint = moves.sprint and (food > 6 or creative)
 		before = s.position
 		if moves.twice and mayFly and not mount then
@@ -531,7 +542,7 @@ local function step(now: number)
 			send("fly", if flying then 1 else 0)
 		end
 		local riding = mount
-		world.bumps = entities:bumps(s.position.y)
+		world.bumps, world.crowd = entities:bumps(s.position.y), entities:crowd(s.position)
 		local after = if riding then rideStep(riding, moves, yaw, pitch) or s else Physics.step(s, { forward = moves.forward, left = moves.left, yaw = yaw, pitch = pitch, jump = moves.jump, sneak = moves.sneak, sprint = sprint, flying = flying }, world, pace)
 		state = after
 		if after.opened then
@@ -547,7 +558,7 @@ local function step(now: number)
 			sounds:gust(0)
 		end
 		eyesWere = eyes
-		eyes += ((if riding then Physics.EYE else Physics.eye(after)) - eyes) / 2
+		eyes += (Physics.eye(after) - eyes) / 2
 		if flying and after.onGround and not riding then
 			flying = false
 			send("fly", 0)
@@ -560,7 +571,7 @@ local function step(now: number)
 			end
 		end
 		local p = after.position
-		if not riding then send("move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if moves.sneak then 2 else 0) + (if sprint then 4 else 0) + (if after.blocked then 8 else 0)) end
+		if not riding then send("move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if moves.sneak then 2 else 0) + (if after.sprint then 4 else 0) + (if after.blocked then 8 else 0)) end
 		digging(after, now)
 		local power = if driven and driven.held then driven.power else 0
 		if power > 0 then hud:digging(power) elseif charging then hud:digging(nil) end

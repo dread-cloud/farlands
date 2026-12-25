@@ -72,11 +72,11 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 
 | Event | |
 | --- | --- |
-| `states` `s:{id:look}` | What block states look like, once each, before they're first used. `n` name, `c` colour, `o` hides what's behind it, `r` can be built over, `f` fluid, `b` collision, `s` outline if different, `p` properties (`axis=y,...`), `air` |
+| `states` `s:{id:look}` | What block states look like, once each, before they're first used. `n` name, `c` colour, `o` hides what's behind it, `r` can be built over, `f` fluid, `b` collision, `sl`, `sp`, `j`, `bo` how slippery, slowing, low-jumping and bouncy it is, if it's special, `s` outline if different, `p` properties (`axis=y,...`), `air` |
 | `chunk` `w,x,z,f,s` | World and chunk position; `s` lists the sections that aren't all air. `f` is the section with the lowest ground open to the sky; below it is only caves |
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
-| `spawn` `w,e,k,n?,u?,wide,tall,at` | Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch; the yaw is its head's, if it has one. `u`: the Roblox user, if it's one |
+| `spawn` `w,e,k,n?,u?,x?,wide,tall,at` | `x`: it pushes others away, 2 only from above. Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch; the yaw is its head's, if it has one. `u`: the Roblox user, if it's one |
 | `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims 4 sits 5 glides, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
 | `act` `e,a` | It swung its arm (1), got hurt (2) or died (3) |
 | `sound` `w,n,at,v,r` | Minecraft's name for a sound, where, how loud, how high |
@@ -97,7 +97,8 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `known` `p,add,remove,all?` | Recipes the player has learnt and forgotten, by id |
 | `note` `p,text` | Something to tell the player |
 | `able` `p,creative,may,flying,speed` | Whether they're in creative mode, may fly, are flying, and how fast |
-| `pace` `p,speed,jump_boost?,levitation?,slow_falling?,glider?,rockets?` | How fast they walk (0.1 is usual), effects that change how they move, from 1, whether they wear something to glide with, and how many rockets pull them |
+| `pace` `p,speed,jump_boost?,levitation?,slow_falling?,glider?,rockets?` | How fast they walk (0.1 is usual), effects that change how they move, from 1, whether they wear something to glide with, and how many rockets pull them. Also `dolphins_grace`, `boots` (powder snow holds them), `hot` (lava flows fast), `using` (how fast what they use lets them walk) and any of Minecraft's attributes for moving that isn't as usual, by its name |
+| `spin` `p,strength` | A trident with Riptide throws them where they look |
 | `glide` `p,n,on?` | Whether they glide, when the server sees it differently. Without `on` they don't, unless they've spread their wings again since time `n` |
 | `xp` `p,level,part` | |
 | `stock` `i,s` | Every item for creative players, in parts: `[number,name,block]`, and `states` that weren't sent before |

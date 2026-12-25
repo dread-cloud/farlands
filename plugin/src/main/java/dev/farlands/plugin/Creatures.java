@@ -120,6 +120,11 @@ final class Creatures {
         mount = null;
     }
 
+    private int pushes(String type) {
+        if (type.endsWith("_boat") || type.endsWith("_raft")) return 2;
+        return blocks.alive(type) && !Set.of("armor_stand", "bat", "parrot", "shulker", "ender_dragon", "mannequin").contains(type) ? 1 : 0;
+    }
+
     /** How many rockets pull them along right now. */
     int rockets() {
         return rockets.size();
@@ -171,7 +176,7 @@ final class Creatures {
                 float[] size = blocks.size(type);
                 UUID uuid = p.getUuid();
                 long user = type.equals("player") && uuid != null && RobloxIdentity.isRoblox(uuid) ? uuid.getLeastSignificantBits() : 0;
-                host.spawn(id, world, p.getEntityId(), type, names.get(uuid), user, size[0], size[1], at);
+                host.spawn(id, world, p.getEntityId(), type, names.get(uuid), user, pushes(type), size[0], size[1], at);
                 if (p.getData() instanceof FallingBlockData falling) {
                     block(s, falling.getId());
                     host.look(id, p.getEntityId(), s.look);

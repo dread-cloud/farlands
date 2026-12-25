@@ -50,10 +50,8 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 
 - What *others* do arrives a few tenths of a second late. Fine for building and exploring; not for
   fighting other players.
-- Slime, powder snow, bubble columns and currents don't affect movement on the Roblox side yet, so
-  the server will correct the player, or a river won't carry their boat along.
 - Riding: whoever steers something moves it on their own device, by Minecraft's rules, and the server checks it.
-  Mobs that push against it don't, an animal's own effects (besides speed) aren't known to the game, and its health isn't
+  Bubble columns don't rock boats, an animal's own effects (besides speed) aren't known to the game, and its health isn't
   shown. Oars don't move and horses don't rear.
 - Grass, leaves and water have the plains' colours everywhere.
 - Books can be read, not written. Signs show no text. Scoreboards and boss bars aren't shown.
@@ -75,9 +73,7 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 Everything a Java player has that a Roblox player doesn't, in the order it's planned. First what gets people
 corrected by the server or stuck, then what they'd miss every day, then looks.
 
-1. **Moving.** Swimming while sprinting (one block high, faster under water), slime and beds that bounce, honey,
-   powder snow, bubble columns, currents, Soul Speed, Depth Strider, Dolphin's Grace, being pushed by mobs and players,
-   tridents with Riptide, wind charges. Mobs pushing against what they ride, and currents carrying their boat.
+1. ~~**Moving.**~~ Done, except players made bigger or smaller by the server.
 2. **Words in the world.** What signs say, writing signs and books, item frames' and maps' contents.
 3. **On the screen.** Boss bars, scoreboards, the player list with its header and footer, progress in advancements,
    the health of what they ride, air left under water, frozen hearts and the absorption ones.
