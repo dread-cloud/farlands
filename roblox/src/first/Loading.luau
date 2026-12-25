@@ -13,16 +13,17 @@ local function make(class: string, parent: Instance?, props: { [string]: any }):
 	i.Parent = parent
 	return i
 end
-local WHITE = Color3.new(1, 1, 1)
+local Theme = require(script.Parent:WaitForChild("Theme")) :: any
 local gui = make("ScreenGui", (Players.LocalPlayer :: Player):WaitForChild("PlayerGui"), { Name = "FarlandsLoading", ResetOnSpawn = false, ScreenInsets = Enum.ScreenInsets.None, DisplayOrder = 100, Enabled = false })
-local all = make("CanvasGroup", gui, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(24, 20, 18), BorderSizePixel = 0 })
-local tiles = make("ImageLabel", all, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Tile, TileSize = UDim2.fromOffset(96, 96), ImageColor3 = Color3.fromRGB(85, 85, 85), ResampleMode = Enum.ResamplerMode.Pixelated })
-make("TextLabel", all, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.32), Size = UDim2.new(0.9, 0, 0, 60), BackgroundTransparency = 1, Font = Enum.Font.Arcade, TextSize = 48, TextColor3 = WHITE, TextStrokeTransparency = 0.4, Text = "FARLANDS" })
-local doing = make("TextLabel", all, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(0.9, 0, 0, 30), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 20, TextColor3 = WHITE, TextWrapped = true, Text = "" })
-local bar = make("Frame", all, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 34), Size = UDim2.fromOffset(300, 12), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0 })
-make("UIStroke", bar, { Color = Color3.fromRGB(150, 150, 150), Thickness = 2 })
-local fill = make("Frame", bar, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.fromRGB(90, 190, 70), BorderSizePixel = 0 })
-local tip = make("TextLabel", all, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -36), Size = UDim2.new(0.8, 0, 0, 50), BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 16, TextColor3 = Color3.fromRGB(215, 215, 215), TextWrapped = true, Text = "" })
+local all = make("CanvasGroup", gui, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 })
+make("UIGradient", all, { Rotation = 90, Color = ColorSequence.new(Theme.panel, Theme.dim) })
+make("TextLabel", all, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.34), Size = UDim2.new(0.9, 0, 0, 70), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 60, TextColor3 = Theme.accent, Text = "Farlands" })
+local doing = make("TextLabel", all, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(0.9, 0, 0, 30), BackgroundTransparency = 1, Font = Theme.font, TextSize = 21, TextColor3 = Theme.text, TextWrapped = true, Text = "" })
+local bar = make("Frame", all, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 34), Size = UDim2.fromOffset(300, 12), BackgroundColor3 = Theme.slot, BorderSizePixel = 0 })
+make("UICorner", bar, { CornerRadius = UDim.new(0.5, 0) })
+local fill = make("Frame", bar, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.accent, BorderSizePixel = 0 })
+make("UICorner", fill, { CornerRadius = UDim.new(0.5, 0) })
+local tip = make("TextLabel", all, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -36), Size = UDim2.new(0.8, 0, 0, 50), BackgroundTransparency = 1, Font = Theme.font, TextSize = 17, TextColor3 = Theme.quiet, TextWrapped = true, Text = "" })
 
 local showing = 0
 -- `part` is how far along it is, 0 to 1. It never goes backwards while the same thing is being done.
@@ -52,11 +53,6 @@ end
 
 function Loading.tip(text: string)
 	tip.Text = text
-end
-
--- A small picture to cover the background with
-function Loading.backdrop(image: Content)
-	tiles.ImageContent = image
 end
 
 return Loading

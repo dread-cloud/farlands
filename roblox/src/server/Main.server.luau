@@ -5,14 +5,16 @@ local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TextService = game:GetService("TextService")
 
 local Shared = ReplicatedStorage.Shared
 local Bridge = require(Shared.Bridge)
 local Inputs = require(Shared.Inputs)
 local Replicator = require(Shared.Replicator)
+local Words = require(Shared.Words)
 local Config = require(script.Parent.Config)
 
-type Member = { player: Player, id: string, attempt: number, inputs: { { any } }, out: { any }, allowance: number, last: number }
+type Member = { player: Player, id: string, attempt: number, inputs: { { any } }, out: { any }, allowance: number, last: number, words: { [number]: boolean } }
 local members: { [string]: Member } = {}
 
 local remote = Instance.new("RemoteEvent")
@@ -46,9 +48,30 @@ end, function(text)
 	return HttpService:JSONDecode(text)
 end)
 
+-- Names of items, chests and creatures can be anything a player or a plugin made up, so Roblox checks them first.
+local words = Words.new(function(text)
+	local ok, clean = pcall(function()
+		local someone = Players:GetPlayers()[1]
+		return TextService:FilterStringAsync(text, someone.UserId):GetNonChatStringForBroadcastAsync()
+	end)
+	return if ok then clean else nil
+end, function(id, text)
+	for _, m in members do
+		m.words[id] = true
+		table.insert(m.out, { "word", { id, text } })
+	end
+end, function(f) task.spawn(f) end)
+
 local replicator = Replicator.new(function(id, kind, payload)
 	local m = members[id]
-	if m then table.insert(m.out, { kind, payload }) end
+	if not m then return end
+	table.insert(m.out, { kind, payload })
+	for _, word in type(payload) == "table" and payload.words or {} do -- those that aren't through yet follow later
+		if words.texts[word] and not m.words[word] then
+			m.words[word] = true
+			table.insert(m.out, { "word", { word, words.texts[word] } })
+		end
+	end
 end, Config.radius)
 
 -- An invisible, fixed body: Roblox's own movement and camera controls need a Humanoid to work with.
@@ -91,7 +114,7 @@ remote.OnServerEvent:Connect(function(player: Player, message: any)
 	local id = tostring(player.UserId)
 	local m = members[id]
 	if message == "ready" then -- the player's game is listening, so it's safe to join them
-		if not m then members[id] = { player = player, id = id, attempt = 1, inputs = {}, out = {}, allowance = 60, last = os.clock() } end
+		if not m then members[id] = { player = player, id = id, attempt = 1, inputs = {}, out = {}, allowance = 60, last = os.clock(), words = {} } end
 		return
 	end
 	if not m then return end
@@ -130,6 +153,7 @@ local function sync()
 		table.insert(players, { id = m.id, name = m.player.Name, attempt = m.attempt, inputs = if ready then Inputs.take(m.inputs) else {} })
 	end
 	for _, event in bridge:sync(players, os.clock()) do
+		words:hide(event)
 		replicator:event(event)
 	end
 	for id, m in members do

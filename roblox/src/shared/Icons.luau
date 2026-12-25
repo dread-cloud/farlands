@@ -2,6 +2,7 @@
 --!native
 -- Draws the picture of an item: flat ones from their texture, blocks from the corner like in Minecraft's
 -- inventory. Plain Luau, no Roblox calls.
+local ItemArt = require("./ItemArt")
 local Models = require("./Models")
 local Pixels = require("./Pixels")
 local World = require("./World")
@@ -61,7 +62,7 @@ local function block(pixels: Pixels.Pixels, quads: { Models.Quad }): buffer
 	return out
 end
 
--- SIZE x SIZE pixels, 4 bytes each, or nil if there's nothing to draw it from. `look` is the block it places.
+-- SIZE x SIZE pixels, 4 bytes each, never nil for our own look. `look` is the block it places.
 function Icons.draw(models: Models.Models, pixels: Pixels.Pixels, name: string, look: World.Look?): buffer?
 	local item = models.items[name]
 	if item and item.l then
@@ -85,8 +86,21 @@ function Icons.draw(models: Models.Models, pixels: Pixels.Pixels, name: string, 
 		local tint = if look then Models.tint(look.name, {}) else 0xFFFFFF
 		models:model(quads, item.b, 0, if string.find(name, "chest$") then 180 else 0, false, -- chests face away otherwise
 			 tint, look ~= nil and string.find(look.name, "leaves$") ~= nil)
-	elseif look then
-		quads = Models.pick(models:shape(look), 0, 0, 0)
+	else
+		local own = if item then nil else ItemArt.shapes(name)
+		if own then return ItemArt.paint(own, SIZE) end
+		if look then quads = Models.pick(models:shape(look), 0, 0, 0) end
+		if #quads == 0 then return ItemArt.paint(ItemArt.parcel(name), SIZE) end
+		local first = quads[1]
+		if first.layer == 4 then -- a plant or a rail: its picture is the item's too
+			local out, data = buffer.create(SIZE * SIZE * 4), pixels:cell(first.cell, 32, 0)
+			for y = 0, SIZE - 1 do
+				for x = 0, SIZE - 1 do
+					put(out, (y * SIZE + x) * 4, data, (y * 32 // SIZE * 32 + x * 32 // SIZE) * 4, 1, 1, 1)
+				end
+			end
+			return out
+		end
 	end
 	return if #quads > 0 then block(pixels, quads) else nil
 end

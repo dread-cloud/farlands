@@ -2,6 +2,7 @@
 --!native
 -- Works out the faces of a block state from the data scripts/textures.py made. Plain Luau, no Roblox calls.
 -- Directions count from 1 here: down, up, north, south, west, east.
+local Art = require("./Art")
 local World = require("./World")
 
 -- One texture as it goes in the atlas: tinted, sometimes with a second one on top, sometimes with its holes filled
@@ -22,7 +23,7 @@ local Models = {}
 Models.__index = Models
 Models.STEP = { { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { -1, 0, 0 }, { 1, 0, 0 } }
 local WHITE = 0xFFFFFF
-local WATER = 0x3F76E4
+local WATER = 0x3F76E4 -- with textures from outside; our own water is already blue
 
 -- Which of x0 y0 z0 x1 y1 z1 each corner of each face takes
 local CORNERS = {
@@ -42,6 +43,9 @@ local function straight(d: number, x: number, y: number, z: number): (number, nu
 	elseif d == 5 then return z, 16 - y end
 	return 16 - z, 16 - y
 end
+
+-- No textures from outside: everything is drawn our own way
+Models.EMPTY = { textures = {}, items = {}, blocks = {}, models = {} }
 
 function Models.new(data: any)
 	return setmetatable({
@@ -196,6 +200,37 @@ function Models.boxes(self: Models, quads: { Quad }, boxes: { World.Box }, textu
 	end
 end
 
+-- Our own look (Art), for when there's no other
+local function own(self: Models, quads: { Quad }, look: World.Look, has: { [string]: string })
+	local style = Art.style(look, has)
+	local function sheet(texture: string, at: { number }, plant: boolean)
+		table.insert(quads, { at = at, uv = { 0, 0, 0, 1, 1, 1, 1, 0 }, cell = self:cell(texture, WHITE, false), layer = 4, hidden = 0, facing = if plant then 3 else 2, plant = plant })
+	end
+	if style.kind == "cross" then
+		local a, b = 0.1, 0.9
+		sheet(style.face[1], { a, 1, a, a, 0, a, b, 0, b, b, 1, b }, true)
+		sheet(style.face[1], { b, 1, a, b, 0, a, a, 0, b, a, 1, b }, true)
+	elseif style.kind == "flat" then
+		local y = 1 / 16
+		local at = if style.turn == 1 then { 0, y, 1, 1, y, 1, 1, y, 0, 0, y, 0 } else { 0, y, 0, 0, y, 1, 1, y, 1, 1, y, 0 }
+		local up = style.slope
+		if up then -- a rail going up a block
+			for i = 0, 3 do
+				local along = if up > 4 then at[i * 3 + 1] else at[i * 3 + 3]
+				at[i * 3 + 2] += if up % 2 == 1 then 1 - along else along
+			end
+		end
+		sheet(style.face[1], at, false)
+	else
+		local from = #quads + 1
+		self:boxes(quads, look.seen, nil, look.color)
+		for i = from, #quads do
+			quads[i].cell = self:cell(style.face[quads[i].facing], WHITE, false)
+			quads[i].layer = style.layer
+		end
+	end
+end
+
 local function properties(text: string?): { [string]: string }
 	local found = {}
 	for k, v in string.gmatch(text or "", "([%w_]+)=([%w_]+)") do
@@ -252,7 +287,7 @@ function Models.shape(self: Models, look: World.Look): Shape
 	end
 	if #choices == 0 and not look.unseen and #look.seen > 0 and not (look.fluid and #look.solid == 0) then
 		local quads: { Quad } = {}
-		self:boxes(quads, look.seen, particle, look.color)
+		if particle then self:boxes(quads, look.seen, particle, look.color) else own(self, quads, look, has) end
 		choices = { { weight = 1, quads = quads } }
 	end
 	local total = 0
@@ -286,7 +321,8 @@ function Models.fluid(self: Models, kind: string, height: number): { Quad }
 		quads = {}
 		self:boxes(quads, { { 0, 0, 0, 1, height, 1 } }, nil, 0)
 		local texture = `block/{kind}_still`
-		local cell = self:cell(if self.textures[texture] then texture else nil, if kind == "water" then WATER elseif self.textures[texture] then WHITE else 0xD45A12, false)
+		local cell = if self.textures[texture] then self:cell(texture, if kind == "water" then WATER else WHITE, false)
+			else self:cell(Art.name(kind, if kind == "water" then 0x3C97D6 else 0xE0612A), WHITE, false)
 		for _, q in quads do
 			q.cell = cell
 			q.layer = if kind == "water" then 3 else 1

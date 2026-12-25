@@ -18,15 +18,20 @@ import java.util.function.IntConsumer;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.NamespacedKey;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.server.ServerLoadEvent;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.cloudburstmc.math.vector.Vector3i;
 import org.geysermc.mcprotocollib.protocol.codec.MinecraftCodec;
@@ -62,6 +67,18 @@ public final class FarlandsPlugin extends JavaPlugin implements Listener {
         if (range != null && range.getModifier(key) == null) {
             range.addTransientModifier(new AttributeModifier(key, -1, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
         }
+    }
+
+    /** Menus made by plugins aren't anywhere in the world. Taps on those mean "press this", not "give me this". */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onOpen(InventoryOpenEvent event) {
+        UUID player = event.getPlayer().getUniqueId();
+        if (!RobloxIdentity.isRoblox(player)) return;
+        InventoryType type = event.getInventory().getType();
+        boolean menu = event.getInventory().getLocation() == null
+                && (type == InventoryType.CHEST || type == InventoryType.HOPPER || type == InventoryType.DISPENSER || type == InventoryType.DROPPER)
+                && !(event.getInventory().getHolder(false) instanceof Entity) && !(event.getInventory() instanceof DoubleChestInventory);
+        for (MinecraftSession s : sessions) if (s.uuid().equals(player)) s.opening(menu);
     }
 
     /** The server only starts listening, and other plugins only finish loading, just before this. */

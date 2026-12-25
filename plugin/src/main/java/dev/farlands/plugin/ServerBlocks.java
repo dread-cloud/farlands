@@ -24,6 +24,8 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final int[] itemBlocks;
     private final boolean[] hides;
     private final boolean[] held;
+    private final int[] lasts;
+    private final int[] most;
     private final Map<String, float[]> sizes = new HashMap<>();
 
     ServerBlocks() throws ReflectiveOperationException {
@@ -82,6 +84,8 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         items = new String[(int) Class.forName("net.minecraft.core.IdMap").getMethod("size").invoke(itemNames)];
         itemBlocks = new int[items.length];
         held = new boolean[items.length];
+        lasts = new int[items.length];
+        most = new int[items.length];
         Method blockOf = block.getMethod("byItem", Class.forName("net.minecraft.world.item.Item"));
         Method usual = block.getMethod("defaultBlockState");
         Method idOf = block.getMethod("getId", Class.forName("net.minecraft.world.level.block.state.BlockState"));
@@ -91,6 +95,8 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
             itemBlocks[i] = (int) idOf.invoke(null, usual.invoke(blockOf.invoke(null, item)));
             Material material = Material.matchMaterial(items[i]);
             held[i] = material != null && material.isEdible() || HELD.contains(items[i]) || items[i].endsWith("spear");
+            lasts[i] = material == null ? 0 : material.getMaxDurability();
+            most[i] = material == null ? 64 : material.getMaxStackSize();
         }
 
         Class<?> entity = Class.forName("net.minecraft.world.entity.EntityType");
@@ -115,6 +121,16 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     /** Whether the item is used by holding the button down: eating, drawing a bow, blocking. */
     boolean held(int item) {
         return item >= 0 && item < held.length && held[item];
+    }
+
+    /** How many uses a new one has, or 0 if it doesn't wear out. */
+    int lasts(int item) {
+        return item >= 0 && item < lasts.length ? lasts[item] : 0;
+    }
+
+    /** How many fit in one slot. */
+    int most(int item) {
+        return item >= 0 && item < most.length ? most[item] : 64;
     }
 
     /** How wide and tall an entity usually is, in blocks. */

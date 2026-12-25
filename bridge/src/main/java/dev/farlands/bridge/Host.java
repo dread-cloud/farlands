@@ -46,6 +46,7 @@ public final class Host {
     private final Map<Integer, Entity> entities = new HashMap<>();
     private final Map<String, Slot> slots = new HashMap<>();
     private final BitSet described = new BitSet();
+    private final Map<Integer, String> recipes = new HashMap<>();
     private long lastBatch = -1;
     private long acked;
     volatile long lastSeenNanos = System.nanoTime();
@@ -114,6 +115,28 @@ public final class Host {
         event.addProperty("t", type);
         event.addProperty("p", player);
         outbox.add(latest ? List.of(type, player) : null, event.toString());
+    }
+
+    /**
+     * What a player has learnt to make, and what they no longer can. The recipes themselves are sent once per Roblox
+     * server; the player only gets their numbers. With {@code all}, forget what they knew before.
+     */
+    public synchronized void recipes(String player, Map<Integer, String> learnt, List<Integer> forgotten, boolean all) {
+        StringBuilder fresh = null;
+        JsonArray add = new JsonArray(), remove = new JsonArray();
+        for (Map.Entry<Integer, String> r : learnt.entrySet()) {
+            add.add(r.getKey());
+            if (r.getValue().equals(recipes.put(r.getKey(), r.getValue()))) continue;
+            fresh = fresh == null ? new StringBuilder("{\"t\":\"recipes\",\"r\":{") : fresh.append(',');
+            fresh.append('"').append(r.getKey()).append("\":").append(r.getValue());
+        }
+        if (fresh != null) outbox.add(null, fresh.append("}}").toString());
+        forgotten.forEach(remove::add);
+        JsonObject e = new JsonObject();
+        e.add("add", add);
+        e.add("remove", remove);
+        if (all) e.addProperty("all", true);
+        tell(player, "known", e, false);
     }
 
     /** The player's Minecraft connection is over. They stay out until Roblox asks again. */

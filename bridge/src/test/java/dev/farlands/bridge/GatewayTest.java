@@ -98,6 +98,18 @@ class GatewayTest {
     }
 
     @Test
+    void recipesAreSentOnce() throws Exception {
+        sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        host.recipes("1", java.util.Map.of(5, "{\"o\":1}"), List.of(), true);
+        host.recipes("2", java.util.Map.of(5, "{\"o\":1}"), List.of(4), false);
+        String all = sync(2, 0, "[" + player(1, "[[\"carry\",0,9,3,1],[\"quick\",3,100],[\"make\",0,5,1],[\"close\",0]]") + "," + player(2, "[[\"carry\",0,9,3]]") + "]");
+        assertEquals(1, all.split("\"t\":\"recipes\"", -1).length - 1);
+        assertEquals(2, all.split("\"t\":\"known\"", -1).length - 1);
+        assertTrue(all.contains("\"remove\":[4]"));
+        assertEquals(4, log.size() - 2, "four good inputs, and none of the bad one");
+    }
+
+    @Test
     void nonsenseIsRefused() throws Exception {
         for (String bad : new String[]{"", "[]", "{}", "nope", "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":5}",
                 "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":[{\"id\":{}}]}"}) {

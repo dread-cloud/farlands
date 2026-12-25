@@ -5,8 +5,10 @@ what Geyser and Floodgate do for Bedrock: Roblox players are real players on the
 name, inventory and permissions, and Java players see them walk, build and break.
 
 **Status: early.** Roblox players can join, walk, jump, swim, break and place blocks, hit mobs and
-players, eat and use items, drop and swap them, take damage and respawn. Not there yet: inventory and
-chest screens, crafting, chat, sounds, and proper models for mobs and players (they are plain boxes).
+players, eat and use items, carry things around, open chests and furnaces, craft, wear armour, press the
+buttons in plugins' menus, take damage and respawn. Not there yet: chat, sounds, and proper models for mobs
+and players (they are plain boxes). Trading, enchanting, looms, stonecutters, beacons and lecterns say they
+don't work from Roblox yet, anvils can't rename, and creative mode has no item list.
 The Roblox side is tested in a pretend Roblox only, not yet on real devices.
 
 | | |
@@ -51,22 +53,41 @@ Moving and looking around are Roblox's own. The rest is laid out like Minecraft 
 | Hotbar | 1 to 9, wheel | LB, RB | Tap a slot |
 | Drop | Q (Ctrl+Q: all) | D-pad down | Hold a slot |
 | Swap hands | F | | |
+| Open or close the bag | E | Y (B closes) | Bag button |
 
-## Textures
+In the bag, a chest or anything else that's open:
 
-This repository has none, so blocks are plain colours until you make them from your own copy of the game
-or from a resource pack (a folder or zip) you may use:
+| | Keyboard and mouse | Gamepad | Touch |
+| --- | --- | --- | --- |
+| Pick up, put down | Click, or drag | A | Tap, or drag |
+| Half, or one at a time | Right click | X | Hold, or the buttons |
+| Send to the other side | Shift-click | Y | Tap twice |
+| Throw away | Click or drag outside | | Drag outside, or the button |
+
+**Make** lists what the player knows how to make, with what they have the things for first. One click makes it.
+
+## How it looks
+
+The look is the project's own: every block pattern and item picture is drawn by the code when the game
+starts, and none of it is copied from Minecraft.
+
+- `roblox/src/first/Theme.luau` has the colours, fonts, corners and sizes of every screen.
+- `roblox/src/shared/Art.luau` draws the blocks, and `ItemArt.luau` the items. Anything new in Minecraft
+  gets a plain pattern, or a little parcel, until it has a drawing.
+
+To see the screens after a change without opening Roblox (it writes a web page for each into `shots/`):
 
 ```
-python3 scripts/textures.py <minecraft 26.3 client jar or folder> [resource pack ...]
+mkdir -p shots && rojo build -o Farlands.rbxlx && lune run roblox/tests/client Farlands.rbxlx - - shots
 ```
 
-It needs Pillow (`pip install pillow`) and writes to `roblox/assets/`, which git ignores; then build the
-place again. **Minecraft's own textures belong to Mojang: use them to test in private, and never publish a
-place or commit files with them in it.**
+For a published game, turn on **Allow Mesh / Image APIs** in the game's settings, under Security. Without it
+the game falls back to plain colours, and items have no pictures.
 
-For a published game with textures, turn on **Allow Mesh / Image APIs** in the game's settings, under
-Security. Without it the game falls back to plain colours.
+A resource pack can be used instead: `python3 scripts/textures.py <minecraft 26.3 client jar or folder>
+[resource pack ...]` (needs Pillow) writes to `roblox/assets/`, which git ignores. **Minecraft's own textures
+belong to Mojang, and most packs to their makers: only use that to test in private, and never publish a place
+or commit files with them in it.**
 
 ## Publish it
 

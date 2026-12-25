@@ -1,11 +1,13 @@
 --!strict
 -- Other players and mobs, as simple figures that glide between updates.
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Aim = require(ReplicatedStorage:WaitForChild("Shared").Aim)
 local Renderer = require(script.Parent.Renderer)
+local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("Theme")) :: any
 local STUDS = Renderer.STUDS
 
-type Figure = { model: Model, at: { number }, to: { number }, wide: number, tall: number, solid: boolean }
+type Figure = { model: Model, at: { number }, to: { number }, wide: number, tall: number, solid: boolean, word: number?, label: TextLabel? }
 local Entities = {}
 Entities.__index = Entities
 
@@ -20,10 +22,11 @@ local COLOURS: { [string]: Color3 } = {
 local OTHER = Color3.fromRGB(150, 150, 160)
 local UNTOUCHABLE: { [string]: boolean } = { item = true, experience_orb = true, arrow = true, spectral_arrow = true, falling_block = true, lightning_bolt = true, text_display = true, item_display = true, block_display = true, marker = true }
 
-function Entities.new(renderer: Renderer.Renderer)
-	return setmetatable({ renderer = renderer, figures = {} :: { [number]: Figure }, me = -1 }, Entities)
+-- `words`: names, by number, once they've been checked
+function Entities.new(renderer: Renderer.Renderer, words: { [number]: string })
+	return setmetatable({ renderer = renderer, words = words, figures = {} :: { [number]: Figure }, me = -1 }, Entities)
 end
-export type Entities = typeof(Entities.new(nil :: any))
+export type Entities = typeof(Entities.new(nil :: any, nil :: any))
 
 local function box(model: Model, size: Vector3, y: number, color: Color3): Part
 	local part = Instance.new("Part")
@@ -54,31 +57,39 @@ function Entities.spawn(self: Entities, e: any)
 	feet.Parent = model
 	model.PrimaryPart = feet
 	if e.k == "player" then
-		box(model, Vector3.new(0.5, 0.7, 0.25), 0.35, Color3.fromRGB(50, 60, 130))
-		box(model, Vector3.new(0.6, 0.7, 0.3), 1.05, Color3.fromRGB(0, 150, 160))
+		box(model, Vector3.new(0.5, 0.7, 0.25), 0.35, Color3.fromRGB(70, 74, 88))
+		box(model, Vector3.new(0.6, 0.7, 0.3), 1.05, Color3.fromRGB(240, 150, 60))
 		box(model, Vector3.new(0.45, 0.4, 0.45), 1.6, Color3.fromRGB(235, 190, 150))
 	else
 		box(model, Vector3.new(wide, height, wide), height / 2, COLOURS[e.k] or OTHER)
 	end
+	local label: TextLabel? = nil
 	if e.n then
 		local gui = Instance.new("BillboardGui")
 		gui.Size = UDim2.fromOffset(200, 24)
 		gui.StudsOffsetWorldSpace = Vector3.new(0, (height + 0.4) * STUDS, 0)
 		gui.MaxDistance = 64 * STUDS
 		gui.Adornee = feet
-		local label = Instance.new("TextLabel")
-		label.Size = UDim2.fromScale(1, 1)
-		label.BackgroundTransparency = 1
-		label.Text = e.n
-		label.TextColor3 = Color3.new(1, 1, 1)
-		label.TextStrokeTransparency = 0.4
-		label.Font = Enum.Font.GothamMedium
-		label.TextSize = 16
-		label.Parent = gui
+		local text = Instance.new("TextLabel")
+		label = text
+		text.Size = UDim2.fromScale(1, 1)
+		text.BackgroundTransparency = 1
+		text.Text = self.words[e.n] or ""
+		text.TextColor3 = Theme.text
+		text.TextStrokeTransparency = 0.4
+		text.Font = Theme.font
+		text.TextSize = 16
+		text.Parent = gui
 		gui.Parent = model
 	end
 	model.Parent = self.renderer.folder
-	self.figures[e.e] = { model = model, at = table.clone(e.at), to = e.at, wide = wide, tall = height, solid = not UNTOUCHABLE[e.k] }
+	self.figures[e.e] = { model = model, at = table.clone(e.at), to = e.at, wide = wide, tall = height, solid = not UNTOUCHABLE[e.k], word = e.n, label = label }
+end
+
+function Entities.word(self: Entities, id: number, text: string)
+	for _, f in self.figures do
+		if f.word == id and f.label then f.label.Text = text end
+	end
 end
 
 function Entities.move(self: Entities, id: number, to: { number })

@@ -14,9 +14,12 @@ once. Conceptually Geyser + Floodgate, for Roblox.
   of its players see them, and it hands them out.
 - **Movement runs on the player's device**, on the same rules and in the same 1/20 s steps as Minecraft.
 - **Breaking and placing show at once** and are undone if the server doesn't agree.
-- **No Mojang assets in the repository.** Colours and shapes come from the running server. A script makes
-  the textures from the user's own copy of the game, for private testing, until we have our own or openly
-  licensed ones.
+- **Our own look.** No Mojang assets, and no copies of them. Blocks and items are drawn by our own code
+  (`Art.luau`, `ItemArt.luau`), and the screens are laid out our way: the bag on one side, what's open on the
+  other, and a list of what can be made. Colours and fonts are all in `Theme.luau`, apart from how it works.
+- **Paper decides what a click does.** The game shows the likely outcome at once and undoes it if the server
+  disagrees. The plugin turns each move into the same clicks a Java player would make.
+- **Everything players write is filtered** by Roblox before anyone on Roblox sees it.
 - **Controls: Roblox's own for moving and looking, Minecraft Bedrock's for everything else.** Players keep
   the stick, camera and sensitivity settings they know from other Roblox games.
 - **The surface first.** About 70% of a chunk's data is under the ground, so players only get that when they
@@ -30,8 +33,8 @@ it has any. All textures in use share one image, drawn on the device. Each mesh 
 mesh and then frozen: Roblox allows only a few editable ones at a time. Work is spread over frames: 4 ms
 of each while playing, 12 ms behind the loading screen.
 
-Without textures, or where Roblox doesn't allow making meshes, blocks are plain Parts, and neighbours that
-look alike are joined into one.
+Where Roblox doesn't allow making meshes, blocks are plain Parts, and neighbours that look alike are joined
+into one.
 
 Caves are drawn only for players who are down in them. The view distance goes down by itself when the
 frame rate stays under 28 a second for four seconds, or when the device runs out of memory for meshes.
@@ -45,10 +48,11 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 - Vines, ladders, boats, elytra and potion effects don't affect movement on the Roblox side yet, so the
   server will correct the player.
 - Grass, leaves and water have the plains' colours everywhere.
+- An anvil's rename, trading, enchanting, looms, stonecutters, beacons and lecterns don't work yet.
 - Shulker boxes, banners and signs are plain boxes, chest lids don't open, and mobs have no models yet.
 
 ## Next
 
 1. Try it on real devices; measure frame rate and memory on a cheap phone.
-2. Inventory, chests and crafting. 3. Chat. 4. Our own textures. 5. Mobs and tools with proper models.
-6. Fighting: see how it feels with the delay. 7. Velocity.
+2. Chat. 3. Mobs and tools with proper models. 4. Trading, enchanting and the other missing windows.
+5. Fighting: see how it feels with the delay. 6. Velocity.

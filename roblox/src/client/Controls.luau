@@ -1,10 +1,10 @@
 --!strict
 -- What the player's hands are doing, on any device, laid out like Minecraft Bedrock. Moving and looking
 -- around stay Roblox's own: its touch stick, its camera, its sensitivity settings.
---   Keyboard: WASD, Space, Shift to sneak, Ctrl or double W to sprint, 1-9 or the wheel, Q to drop, F to swap hands
+--   Keyboard: WASD, Space, Shift to sneak, Ctrl or double W to sprint, 1-9 or the wheel, Q to drop, F to swap hands, E for the bag
 --   Gamepad:  A jump, B or right stick click to sneak, left stick click to sprint, triggers to break and use,
---             bumpers for the hotbar, down on the D-pad to drop
---   Touch:    tap to use or place (or hit), hold to break, drag to look, buttons to jump and sneak
+--             bumpers for the hotbar, down on the D-pad to drop, Y for the bag
+--   Touch:    tap to use or place (or hit), hold to break, drag to look, buttons to jump, sneak and open the bag
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,7 +16,7 @@ export type Does = {
 	attack: (Vector2?) -> boolean, -- the button went down, or a finger tapped here. True if there was someone to hit
 	use: (Vector2?) -> (), -- the same for using and placing
 	released: () -> (), -- the use button came up
-	slot: (number) -> (), turn: (number) -> (), drop: (boolean) -> (), swap: () -> (),
+	slot: (number) -> (), turn: (number) -> (), drop: (boolean) -> (), swap: () -> (), bag: () -> (),
 }
 
 local Controls = {}
@@ -32,6 +32,7 @@ function Controls.new(does: Does)
 		sneaking = false, sprinting = false, -- switched on until switched off
 		jumping = false, -- the button on the screen
 		lastForward = 0,
+		busy = false, -- something is open on the screen: the hands do nothing
 	}, Controls)
 	self:bind()
 	return self
@@ -47,15 +48,16 @@ end
 function Controls.help(): string
 	local device = Controls.device()
 	if device == "touch" then return "Tap to place or use. Hold to break. Drag to look around." end
-	if device == "gamepad" then return "RT breaks, LT places or uses. LB and RB change item. Click the left stick to sprint, B to sneak." end
-	return "Left click breaks, right click places or uses. Double-tap W to sprint, Shift to sneak, Q to drop."
+	if device == "gamepad" then return "RT breaks, LT places or uses. LB and RB change item. Y opens your bag. Click the left stick to sprint, B to sneak." end
+	return "Left click breaks, right click places or uses. E opens your bag. Double-tap W to sprint, Shift to sneak, Q to drop."
 end
 
 function Controls.bind(self: Controls)
 	local does = self.does
 	local function hold(name: string, set: (boolean) -> (), ...: Enum.KeyCode | Enum.UserInputType)
 		ContextActionService:BindAction(name, function(_: string, inputState: Enum.UserInputState, _: InputObject): Enum.ContextActionResult?
-			if inputState == Enum.UserInputState.Begin then set(true)
+			if inputState == Enum.UserInputState.Begin then
+				if not self.busy then set(true) end
 			elseif inputState == Enum.UserInputState.End or inputState == Enum.UserInputState.Cancel then set(false) end
 			return Enum.ContextActionResult.Pass
 		end, false, ...)
@@ -71,7 +73,7 @@ function Controls.bind(self: Controls)
 	end, Enum.UserInputType.MouseButton2, Enum.KeyCode.ButtonL2)
 
 	UserInputService.InputBegan:Connect(function(input, used)
-		if used then return end
+		if used or self.busy then return end
 		local key = input.KeyCode
 		local number = key.Value - Enum.KeyCode.One.Value
 		if number >= 0 and number <= 8 then does.slot(number)
@@ -81,6 +83,7 @@ function Controls.bind(self: Controls)
 			self.lastForward = now
 		elseif key == Enum.KeyCode.Q then does.drop(UserInputService:IsKeyDown(Enum.KeyCode.LeftControl))
 		elseif key == Enum.KeyCode.F then does.swap()
+		elseif key == Enum.KeyCode.ButtonY then does.bag()
 		elseif key == Enum.KeyCode.DPadDown then does.drop(false)
 		elseif key == Enum.KeyCode.ButtonR1 then does.turn(1)
 		elseif key == Enum.KeyCode.ButtonL1 then does.turn(-1)
@@ -88,11 +91,11 @@ function Controls.bind(self: Controls)
 		elseif key == Enum.KeyCode.ButtonR3 or key == Enum.KeyCode.ButtonB then self.sneaking = not self.sneaking end
 	end)
 	UserInputService.InputChanged:Connect(function(input, used)
-		if not used and input.UserInputType == Enum.UserInputType.MouseWheel then does.turn(-math.sign(input.Position.Z)) end
+		if not used and not self.busy and input.UserInputType == Enum.UserInputType.MouseWheel then does.turn(-math.sign(input.Position.Z)) end
 	end)
 
 	UserInputService.TouchStarted:Connect(function(input, used)
-		if not used and not self:onStick(input.Position) then self.touch:began(input, input.Position.X, input.Position.Y, os.clock()) end
+		if not used and not self.busy and not self:onStick(input.Position) then self.touch:began(input, input.Position.X, input.Position.Y, os.clock()) end
 	end)
 	UserInputService.TouchMoved:Connect(function(input)
 		self.touch:moved(input, input.Position.X, input.Position.Y)
@@ -120,6 +123,7 @@ end
 
 -- Call every tick. `holdUses`: holding a finger down eats or draws the bow instead of breaking.
 function Controls.moves(self: Controls, holdUses: boolean): Moves
+	if self.busy then return { forward = 0, left = 0, jump = false, sneak = false, sprint = false } end
 	if self:device() == "touch" then
 		local x, y = self.touch:held(os.clock())
 		if x and y then

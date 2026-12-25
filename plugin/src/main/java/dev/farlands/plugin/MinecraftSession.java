@@ -41,7 +41,6 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerSpawnInfo;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerState;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PositionElement;
-import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockChangeEntry;
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ChatVisibility;
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ParticleStatus;
@@ -52,7 +51,6 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.Clientbound
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRespawnPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.*;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.*;
-import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.*;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.*;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.*;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.*;
@@ -63,7 +61,6 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.*;
  * session's own thread; inputs are played back one server tick at a time by {@link #tick()}.
  */
 final class MinecraftSession extends SessionAdapter implements PlayerLink {
-    private static final int HOTBAR_START = 36;
     /** More waiting movement than this and we play two per tick to catch up (Paper allows short bursts). */
     private static final int BACKLOG = 6;
 
@@ -72,6 +69,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private final RobloxIdentity who;
     private final String id;
     private final LocalSession session;
+    private final Windows windows;
 
     // Session thread only.
     private final Map<Integer, Host.Spot> entities = new HashMap<>();
@@ -82,9 +80,6 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private long toldTime;
     private long toldAt;
     private boolean loaded;
-
-    // Guarded by itself.
-    private final ItemStack[] hotbar = new ItemStack[9];
 
     // Guarded by `inputs`.
     private final ArrayDeque<JsonArray> inputs = new ArrayDeque<>();
@@ -115,6 +110,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         session.setFlag(MinecraftConstants.CLIENT_HOST, "127.0.0.1"); // what a Java player would have typed in
         session.setFlag(MinecraftConstants.CLIENT_PORT, Bukkit.getPort());
         session.addListener(this);
+        windows = new Windows(plugin.blocks(), host, id, this::send);
         this.viewDistance = viewDistance;
     }
 
@@ -143,12 +139,10 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
 
     /** Every 50 ms. Plays inputs up to and including the next movement. */
     void tick() {
-        boolean dropped;
         synchronized (inputs) {
             if (!inWorld || !loaded || closed) return;
             long moves = inputs.stream().filter(i -> i.get(0).getAsString().equals("move")).count();
             int steps = moves > BACKLOG ? 2 : 1;
-            dropped = inputs.stream().anyMatch(i -> i.get(0).getAsString().equals("drop"));
             for (int i = 0; i < steps; i++) {
                 while (!inputs.isEmpty()) {
                     if (play(inputs.removeFirst())) break;
@@ -161,7 +155,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 send(ServerboundClientTickEndPacket.INSTANCE);
             }
         }
-        if (dropped) tellHotbar();
+        if (!closed) windows.flush();
     }
 
     /** @return whether it was a movement */
@@ -231,11 +225,9 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             case "drop" -> {
                 boolean all = in.get(1).getAsInt() == 1;
                 send(new ServerboundPlayerActionPacket(all ? PlayerAction.DROP_ITEM_STACK : PlayerAction.DROP_ITEM, Vector3i.ZERO, Direction.DOWN, 0));
-                synchronized (hotbar) { // Minecraft expects its players to take it out themselves, and doesn't mention it
-                    ItemStack i = hotbar[held];
-                    hotbar[held] = i == null || all || i.getAmount() <= 1 ? null : new ItemStack(i.getId(), i.getAmount() - 1, i.getDataComponentsPatch());
-                }
+                windows.dropped(held, all);
             }
+            case "press", "quick", "carry", "throw", "make", "close" -> windows.play(in);
             case "swap" -> send(new ServerboundPlayerActionPacket(PlayerAction.SWAP_HANDS, Vector3i.ZERO, Direction.DOWN, 0));
             default -> {
             }
@@ -256,12 +248,21 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         session.send(p);
     }
 
+    /** The server is about to open a window for them; {@code menu} if a plugin made it. */
+    void opening(boolean menu) {
+        windows.opening(menu);
+    }
+
+    UUID uuid() {
+        return who.uuid();
+    }
+
     // ---- from Minecraft ----
 
     @Override
     public void packetReceived(Session s, Packet packet) {
         try {
-            receive(packet);
+            if (!windows.receive(packet)) receive(packet);
         } catch (RuntimeException e) {
             plugin.getLogger().log(Level.WARNING, "Couldn't handle " + packet.getClass().getSimpleName() + " for " + who.username(), e);
         }
@@ -323,29 +324,6 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 e.addProperty("food", p.getFood());
                 host.tell(id, "health", e, true);
             }
-            case ClientboundContainerSetContentPacket p -> {
-                if (p.getContainerId() != 0) return;
-                synchronized (hotbar) {
-                    for (int i = 0; i < 9 && HOTBAR_START + i < p.getItems().length; i++) hotbar[i] = p.getItems()[HOTBAR_START + i];
-                }
-                tellHotbar();
-            }
-            case ClientboundContainerSetSlotPacket p -> {
-                if (p.getContainerId() == 0 && p.getSlot() >= HOTBAR_START && p.getSlot() < HOTBAR_START + 9) {
-                    synchronized (hotbar) {
-                        hotbar[p.getSlot() - HOTBAR_START] = p.getItem();
-                    }
-                    tellHotbar();
-                }
-            }
-            case ClientboundSetPlayerInventoryPacket p -> {
-                if (p.getSlot() < 9) {
-                    synchronized (hotbar) {
-                        hotbar[p.getSlot()] = p.getContents();
-                    }
-                    tellHotbar();
-                }
-            }
             case ClientboundSetHeldSlotPacket p -> { // on joining: whichever they had last
                 held = Math.clamp(p.getSlot(), 0, 8);
                 JsonObject e = new JsonObject();
@@ -369,6 +347,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private void enter(PlayerSpawnInfo info) {
         host.forget(id);
         entities.clear();
+        windows.entered();
         loaded = false;
         world = info.getWorldName().asString();
         World w = Bukkit.getWorld(NamespacedKey.fromString(world));
@@ -482,29 +461,6 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         Host.Spot n = new Host.Spot(at.getX(), at.getY(), at.getZ(), yaw, pitch);
         entities.put(entity, n);
         host.move(id, entity, n);
-    }
-
-    private void tellHotbar() {
-        ItemStack[] now;
-        synchronized (hotbar) {
-            now = hotbar.clone();
-        }
-        JsonArray items = new JsonArray();
-        for (ItemStack i : now) {
-            JsonArray one = new JsonArray();
-            if (i != null) {
-                one.add(plugin.blocks().item(i.getId()));
-                one.add(i.getAmount());
-                int block = plugin.blocks().blockOf(i.getId());
-                if (block != 0) host.describe(block);
-                one.add(block);
-                one.add(plugin.blocks().held(i.getId()) ? 1 : 0);
-            }
-            items.add(one);
-        }
-        JsonObject e = new JsonObject();
-        e.add("items", items);
-        host.tell(id, "hotbar", e, true);
     }
 
     @Override

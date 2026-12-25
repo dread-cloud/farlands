@@ -1,4 +1,4 @@
--- lune run roblox/tests/client <place file> [world file from play.luau]
+-- lune run roblox/tests/client <place file> [world file from play.luau, or -] [refuse, or -] [folder for pictures of the screens]
 -- Runs the player's side of the built game in a pretend Roblox: real instances with Roblox's own property
 -- checks, but no picture, and stand-ins for its services. It catches crashes and wrong logic. It can't tell
 -- how the game looks or feels.
@@ -7,6 +7,7 @@ local luau = require("@lune/luau")
 local process = require("@lune/process")
 local roblox = require("@lune/roblox") :: any
 local serde = require("@lune/serde")
+local preview = require("./preview")
 
 local passed = 0
 local function check(name: string, ok: any, detail: any?)
@@ -88,7 +89,7 @@ local function events(class: string, names: { string })
 		roblox.implementProperty(class, name, function(self: any) return signalOf(self, name) end, function() error("can't set " .. name) end)
 	end
 end
-events("GuiObject", { "InputBegan", "InputEnded" })
+events("GuiObject", { "InputBegan", "InputEnded", "SelectionGained" })
 events("GuiButton", { "Activated" })
 events("RemoteEvent", { "OnClientEvent" })
 events("UserInputService", { "InputBegan", "InputEnded", "InputChanged", "TouchStarted", "TouchMoved", "TouchEnded" })
@@ -128,6 +129,9 @@ local workspace = place:GetService("Workspace")
 local camera = new("Camera", workspace)
 workspace.CurrentCamera = camera
 camera.CFrame = roblox.CFrame.new()
+local screenSize = Vector2.new(1280, 720)
+camera.ViewportSize = screenSize
+local TOP = 58 -- Roblox's own bar
 place:GetService("Players").LocalPlayer = player
 
 local sent: { { any } } = {}
@@ -168,14 +172,27 @@ end
 roblox.implementMethod("UserInputService", "IsKeyDown", isDown)
 roblox.implementMethod("UserInputService", "IsGamepadButtonDown", isDown)
 roblox.implementMethod("UserInputService", "GetFocusedTextBox", function() return nil end)
+roblox.implementMethod("UserInputService", "GetMouseLocation", function() return screenSize / 2 end)
 local bound: { { any } } = {}
 roblox.implementMethod("ContextActionService", "BindAction", function(_: any, name: string, f: any, _: boolean, ...: any)
 	for _, input in { ... } do table.insert(bound, { tostring(input), f, name }) end
+end)
+roblox.implementMethod("ContextActionService", "BindActionAtPriority", function(_: any, name: string, f: any, _: boolean, _: number, ...: any)
+	for _, input in { ... } do table.insert(bound, 1, { tostring(input), f, name }) end
+end)
+roblox.implementMethod("ContextActionService", "UnbindAction", function(_: any, name: string)
+	for i = #bound, 1, -1 do if bound[i][3] == name then table.remove(bound, i) end end
 end)
 local function press(input: any, on: boolean)
 	for _, b in bound do
 		if b[1] == tostring(input) then b[2](b[3], if on then Enum.UserInputState.Begin else Enum.UserInputState.End, {}) end
 	end
+end
+local function pad(code: any) -- a gamepad button the open window may take first
+	for _, b in bound do
+		if b[1] == tostring(code) and b[2](b[3], Enum.UserInputState.Begin, { KeyCode = code }) == Enum.ContextActionResult.Sink then return end
+	end
+	signalOf(input, "InputBegan"):Fire({ KeyCode = code, UserInputType = Enum.UserInputType.Gamepad1 }, false)
 end
 local function key(code: any) signalOf(input, "InputBegan"):Fire({ KeyCode = code, UserInputType = Enum.UserInputType.Keyboard }, false) end
 -- A point on the screen looks this way
@@ -228,11 +245,13 @@ roblox.implementMethod("EditableMesh", "BatchSetFaceAttributes", function(self: 
 	for i, f in faces do assert(mesh.faces[f] and #ids[i] == 4, "corners") end
 end)
 local sizes: { { any } } = {}
+local pictures: { { any } } = {}
 roblox.implementMethod("EditableImage", "WritePixelsBuffer", function(self: any, corner: any, area: any, data: buffer)
 	local size
 	for _, s in sizes do if s[1] == self then size = s[2] end end
 	assert(corner.X >= 0 and corner.Y >= 0 and corner.X + area.X <= size.X and corner.Y + area.Y <= size.Y, "outside the picture")
 	assert(buffer.len(data) == area.X * area.Y * 4, "the wrong number of pixels")
+	table.insert(pictures, { self, corner, data, area.X })
 end)
 local assets: { [string]: any } = {
 	CreateEditableMesh = newMesh,
@@ -275,7 +294,7 @@ local env: { [string]: any } = {
 	TweenInfo = { new = function() return {} end },
 	warn = function(...) print("  the game warned:", ...) end,
 }
-for _, name in { "CFrame", "Content", "Color3", "Enum", "Instance", "UDim", "UDim2", "Vector2", "Vector3" } do env[name] = roblox[name] end
+for _, name in { "CFrame", "Content", "Color3", "Enum", "Instance", "UDim", "UDim2", "Vector2", "Vector3", "ColorSequence" } do env[name] = roblox[name] end
 local loaded: { [string]: any } = {}
 local stick = Vector3.zero
 local function run(module: any): any
@@ -286,6 +305,17 @@ local function run(module: any): any
 	if loaded[name] ~= nil then return loaded[name] end
 	local mine = table.clone(env)
 	mine.script = module
+	mine.Instance = { new = function(class: string): any
+		local i = roblox.Instance.new(class)
+		if class == "ScreenGui" then i.AbsoluteSize, i.AbsolutePosition = screenSize - Vector2.new(0, TOP), Vector2.zero end
+		return i
+	end }
+	if module.Name == "IconSheet" then -- Lune forgets the object when it's read back from a label, so number them
+		mine.Content = { none = roblox.Content.none, fromObject = function(image: any): any
+			for n, s in sizes do if s[1] == image then return roblox.Content.fromUri(`picture {n}`) end end
+			error("that isn't a picture")
+		end }
+	end
 	mine.require = function(what: any): any
 		if type(what) == "string" then what = module.Parent:FindFirstChild((string.gsub(what, "^%./", ""))) end
 		return run(what)
@@ -318,10 +348,22 @@ local function text(find: string): boolean
 	return false
 end
 
-local withTextures = storage:FindFirstChild("Assets") ~= nil
+local shots = process.args[4]
+local function shoot(name: string, behind: string?)
+	if not shots then return end
+	fs.writeFile(`{shots}/{name}.html`, preview(playerGui, screenSize.X, screenSize.Y, TOP, behind or "background:#79a9d8", function(icon: any): (buffer?, number)
+		local n = tonumber(string.match(icon.ImageContent.Uri or "", "^picture (%d+)$"))
+		if not n then return nil, 0 end
+		for _, p in pictures do
+			if p[1] == sizes[n][1] and p[2] == icon.ImageRectOffset then return p[3], p[4] end
+		end
+		return nil, 0
+	end))
+end
 allowed = process.args[3] ~= "refuse"
 task.spawn(run, place:GetService("ReplicatedFirst").Farlands.Start)
 check("the loading screen comes first", screen("FarlandsLoading").Enabled)
+shoot("loading")
 task.spawn(run, client.Main)
 for _ = 1, 100 do
 	frames(1)
@@ -331,7 +373,7 @@ end
 folder = workspace.Minecraft
 frames(30)
 local painted = meshParts > 0
-check("textures when there are any and it may, else plain colours", painted == (withTextures and allowed), meshParts)
+check("pictures if it may, else plain colours", painted == allowed, meshParts)
 check("nothing is left over from trying", shown() == 0)
 
 local file = process.args[2]
@@ -369,7 +411,7 @@ end
 
 local function chunk(x: number, z: number): { any } return { "chunk", { x = x, z = z, s = { floor() }, changes = {}, low = -1, floor = 0 } } end
 tell({ "states", LOOKS }, { "world", { w = "minecraft:overworld", e = 1, mode = "survival" } }, { "time", { time = 6000 } }, { "health", { health = 20, food = 20 } })
-tell({ "hotbar", { items = { { "stone", 64, 1, 0 }, { "bread", 3, 0, 1 }, {}, {}, {}, {}, {}, {}, {} } } }, { "teleport", { id = 7, at = { 8.5, 1, 8, 0, 0 } } })
+tell({ "items", { w = 0, all = true, set = { { 0, "stone", 64, 1, 0 }, { 1, "bread", 3, 0, 1 } } } }, { "teleport", { id = 7, at = { 8.5, 1, 8, 0, 0 } } })
 frames(30)
 check("confirms where it was put", (took("teleported") or {})[2] == 7)
 check("doesn't fall while the world loads", took("move") == nil and screen("FarlandsLoading").Enabled)
@@ -511,12 +553,249 @@ key(Enum.KeyCode.ButtonR1)
 frames(6)
 check("starts from the slot Minecraft remembers", (took("slot") or {})[2] == 4)
 
+-- The bag, with a mouse
+input.PreferredInput = Enum.PreferredInput.KeyboardAndMouse
+signalOf(input, "changed PreferredInput"):Fire()
+local win = loaded["StarterPlayer.StarterPlayerScripts.Farlands.Window"]
+local function windowNow(): any return screen("FarlandsWindow") end
+local function slotButton(shows: (any) -> boolean, inside: any?): any
+	for _, d in (inside or windowNow()):GetDescendants() do
+		if d:IsA("TextButton") and shows(d) then return d end
+	end
+	return nil
+end
+local function called(name: string): any return slotButton(function(b) return b.Text == name and b.Visible end) end
+-- Where a slot is: they're made in order, and the last 36 are the bag and the quick bar
+local function slot(n: number): any
+	local all = {}
+	for _, d in windowNow().Panel:GetChildren() do if d:IsA("TextButton") and d.Text == "" then table.insert(all, d) end end
+	return if n >= 100 then all[n - 99] elseif n >= 9 then all[#all - 36 + n - 8] else all[#all - 8 + n]
+end
+local function middle(b: any): any
+	local panel = windowNow().Panel
+	local corner = (windowNow().AbsoluteSize - Vector2.new(panel.Size.X.Offset, panel.Size.Y.Offset)) / 2
+	return Vector3.new(corner.X + b.Position.X.Offset + b.Size.X.Offset / 2, corner.Y + b.Position.Y.Offset + b.Size.Y.Offset / 2, 0)
+end
+local function click(from: any, kind: any?, to: any?)
+	local on = { UserInputType = kind or Enum.UserInputType.MouseButton1, Position = middle(from), KeyCode = Enum.KeyCode.F15 }
+	signalOf(from, "InputBegan"):Fire(on)
+	on.Position = if to == nil then on.Position elseif typeof(to) == "Vector3" then to else middle(to)
+	signalOf(input, "InputEnded"):Fire(on, false)
+end
+local function all(kind: string): { { any } }
+	local found = {}
+	for _, m in sent do if m[1] == kind then table.insert(found, m) end end
+	for i = #sent, 1, -1 do if sent[i][1] == kind then table.remove(sent, i) end end
+	return found
+end
+-- Pictures are drawn a few at a time, and end up in the right squares
+local function pictured(b: any): boolean return string.find(b.ImageLabel.ImageContent.Uri or "", "^picture") ~= nil end
+local function shows(n: number): string -- what a slot looks like it holds
+	local b = slot(n)
+	return if b.ImageLabel.Visible then b:FindFirstChildOfClass("TextLabel").Text else "empty"
+end
+tell({ "items", { w = 0, all = true, set = {
+	{ 0, "iron_sword", 1, 0, 0, { d = 72, m = 1 } }, { 1, "diamond_pickaxe", 1, 0, 0, { d = 15, m = 1, e = { "Efficiency 4", "Unbreaking 3" } } }, { 2, "stone_axe", 1, 0, 0, { d = 38, m = 1 } }, { 3, "bow", 1, 0, 1, { m = 1 } }, { 4, "bread", 14, 0, 1 }, { 5, "cooked_beef", 9, 0, 1 }, { 6, "stone", 40, 1, 0 }, { 8, "bucket", 1, 0, 0, { m = 16 } },
+	{ 9, "stone", 64, 1, 0 }, { 10, "stone", 41, 1, 0 }, { 11, "oak_planks", 52, 0, 0 }, { 12, "stick", 18, 0, 0 }, { 13, "coal", 33, 0, 0 }, { 14, "raw_iron", 12, 0, 0 }, { 15, "iron_ingot", 9, 0, 0 }, { 16, "string", 6, 0, 0 }, { 17, "bone", 4, 0, 0 }, { 19, "glass", 16, 6, 0 }, { 20, "torch", 48, 0, 0 }, { 21, "wheat_seeds", 11, 0, 0 }, { 23, "feather", 7, 0, 0 }, { 24, "water_bucket", 1, 0, 0, { m = 1 } }, { 28, "redstone", 22, 0, 0 }, { 29, "diamond", 3, 0, 0, { n = 1, l = { 2, 3 } } }, { 31, "book", 2, 0, 0 },
+	{ 36, "golden_boots", 1, 0, 0, { m = 1 } }, { 38, "iron_chestplate", 1, 0, 0, { d = 90, m = 1 } }, { 39, "iron_helmet", 1, 0, 0, { m = 1 } }, { 40, "shield", 1, 0, 1, { m = 1 } },
+} } }, { "word", { 1, "Heart of the mountain" } }, { "word", { 2, "Found under the old mine" } })
+tell({ "recipes", {
+	["3"] = { o = { "crafting_table", 1, 2 }, n = { { 4, "oak_planks", "birch_planks" } }, c = 3, s = 1 }, ["4"] = { o = { "stick", 4, 0 }, n = { { 2, "oak_planks", "birch_planks" } }, c = 3, s = 1 },
+	["5"] = { o = { "chest", 1, 0 }, n = { { 8, "oak_planks", "birch_planks" } }, c = 3 }, ["6"] = { o = { "iron_pickaxe", 1, 0 }, n = { { 3, "iron_ingot" }, { 2, "stick" } }, c = 2 }, ["7"] = { o = { "torch", 4, 0 }, n = { { 1, "coal", "charcoal" }, { 1, "stick" } }, c = 3, s = 1 },
+	["8"] = { o = { "tnt", 1, 0 }, n = { { 5, "gunpowder" }, { 4, "sand" } }, c = 1 }, ["9"] = { o = { "shears", 1, 0 }, n = { { 2, "iron_ingot" } }, c = 2, s = 1 }, ["10"] = { o = { "paper", 3, 0 }, n = { { 3, "sugar_cane" } }, c = 3 },
+} }, { "known", { add = { 3, 4, 5, 6, 7, 8, 9, 10 }, remove = {}, all = true } })
+frames(20)
+shoot("playing")
+stick = Vector3.new(0, 0, -1)
+key(Enum.KeyCode.E)
+frames(20)
+check("E opens the bag and frees the mouse", windowNow().Enabled and screen("FarlandsBack").Enabled and called("X") ~= nil)
+took("move")
+frames(6)
+move = took("move") or {}
+local stood = move[4]
+frames(6)
+check("and stops walking", (took("move") or {})[4] == stood)
+stick = Vector3.zero
+if painted then check("with their pictures", pictured(slot(9)) and pictured(slot(0)) and not slot(18).ImageLabel.Visible) end
+check("shows what's there", shows(9) == "64" and shows(0) == "" and shows(18) == "empty", shows(9))
+click(slot(12))
+frames(6)
+check("picking up sends nothing yet", #all("carry") == 0 and win ~= nil)
+click(slot(18))
+frames(6)
+local moved = all("carry")
+check("putting down moves it", #moved == 1 and table.concat(moved[1], " ") == "carry 0 12 18 0", if moved[1] then table.concat(moved[1], " ") else "")
+check("and shows it at once", shows(18) == "18" and shows(12) == "empty")
+frames(100)
+check("until the server doesn't agree", shows(18) == "empty" and shows(12) == "18")
+click(slot(9), Enum.UserInputType.MouseButton2)
+click(slot(18))
+frames(6)
+check("right click takes half", table.concat(all("carry")[1], " ") == "carry 0 9 18 1" and shows(9) == "32" and shows(18) == "32")
+tell({ "items", { w = 0, set = { { 9, "stone", 32, 1, 0 }, { 18, "stone", 32, 1, 0 } } } })
+click(slot(13), nil, slot(18))
+frames(6)
+check("dragging swaps", table.concat(all("carry")[1], " ") == "carry 0 13 18 0" and shows(13) == "32" and shows(18) == "33")
+frames(100)
+down[tostring(Enum.KeyCode.LeftShift)] = true
+click(slot(14))
+down = {}
+check("Shift-click sends across", table.concat((function() frames(6) return all("quick") end)()[1], " ") == "quick 0 14")
+click(slot(15), nil, Vector3.new(5, 300, 0))
+frames(6)
+check("dragging out throws it", table.concat(all("throw")[1], " ") == "throw 0 15 1")
+frames(100)
+click(slot(11))
+frames(6)
+shoot("held")
+click(slot(11))
+frames(6)
+check("putting it back does nothing", #all("carry") == 0)
+-- Making things
+local list = windowNow().Panel.Make
+local first = slotButton(function(b) return b.Position.X.Offset < 10 and b.Position.Y.Offset < 10 end, list)
+signalOf(first, "Activated"):Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+frames(20)
+check("what can be made comes first, with what it takes", text("Shears") or text("Crafting table") or text("Stick"))
+shoot("bag")
+signalOf(called("Make 1"), "Activated"):Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+signalOf(called("Make 1"), "Activated"):Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+frames(6)
+local making = all("make")
+check("makes one, and not again within a moment", #making == 1 and making[1][4] == 0)
+key(Enum.KeyCode.E)
+frames(6)
+check("E closes it", not windowNow().Enabled and table.concat(all("close")[1], " ") == "close 0")
+key(Enum.KeyCode.Three)
+frames(6)
+check("and the keys play again", (took("slot") or {})[2] == 2)
+
+-- A chest, a furnace, a workbench and a plugin's menu
+tell({ "window", { id = 4, kind = "generic_9x3", size = 27 } }, { "items", { w = 4, set = { { 100, "oak_planks", 64, 0, 0 }, { 103, "gold_ingot", 31, 0, 0 }, { 104, "emerald", 5, 0, 0 }, { 126, "apple", 7, 0, 1 } } } })
+frames(20)
+check("a chest opens by itself", windowNow().Enabled and text("Storage") and shows(100) == "64" and shows(126) == "7")
+shoot("chest")
+click(slot(103))
+click(slot(30))
+frames(6)
+check("takes something out", table.concat(all("carry")[1], " ") == "carry 4 103 30 0" and shows(30) == "31")
+tell({ "items", { w = 0, set = { { 101, "dirt", 1, 0, 0 } } } })
+frames(6)
+check("news about another window stays out of this one", shows(101) == "empty")
+tell({ "window", { id = 0 } })
+frames(6)
+check("closes when the server says so", not windowNow().Enabled and #all("close") == 0)
+tell({ "window", { id = 5, kind = "furnace", size = 3 } }, { "items", { w = 5, set = { { 100, "raw_iron", 8, 0, 0 }, { 101, "coal", 3, 0, 0 }, { 102, "iron_ingot", 4, 0, 0 } } } }, { "progress", { id = 5, values = { 800, 1600, 120, 200, 0, 0, 0, 0, 0, 0 } } })
+frames(20)
+local full = false
+for _, d in windowNow():GetDescendants() do if d:IsA("Frame") and math.abs(d.Size.X.Scale - 0.6) < 0.01 then full = true end end
+check("a furnace shows how far it is", full and shows(102) == "4")
+shoot("furnace")
+tell({ "window", { id = 6, kind = "crafting", size = 10 } })
+frames(20)
+check("a workbench has nine places and the list", shows(109) == "empty" and windowNow().Panel:FindFirstChild("Make") ~= nil and text("Workbench"))
+shoot("workbench")
+tell({ "window", { id = 7, kind = "generic_9x1", size = 9, title = 4, menu = true } }, { "items", { w = 7, set = { { 104, "compass", 1, 0, 0, { n = 5 } } } } }, { "word", { 4, "Where to?" } }, { "word", { 5, "Spawn" } })
+frames(20)
+check("a plugin's menu has its own title", text("Where to?"))
+click(slot(104))
+click(slot(104), Enum.UserInputType.MouseButton2)
+frames(6)
+local pressed = all("press")
+check("and its items are buttons", #pressed == 2 and table.concat(pressed[1], " ") == "press 7 104 0" and pressed[2][4] == 1)
+shoot("menu")
+signalOf(called("X"), "Activated"):Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+frames(6)
+check("closes it for the server too", table.concat(all("close")[1], " ") == "close 7")
+
+-- The same with fingers
+input.PreferredInput = Enum.PreferredInput.Touch
+signalOf(input, "changed PreferredInput"):Fire()
+signalOf(hud.Quick.Bag, "Activated"):Fire({ UserInputType = Enum.UserInputType.Touch })
+frames(20)
+check("the button opens the bag", windowNow().Enabled and hud.Quick.Bag.Visible)
+local tap = Enum.UserInputType.Touch
+click(slot(12), tap)
+frames(6)
+check("the card says how until then", not text("Tap an item"))
+check("a tap offers what to do", called("Send across") ~= nil and called("Half") ~= nil and called("Drop") ~= nil)
+shoot("touch")
+signalOf(called("Half"), "Activated"):Fire({ UserInputType = tap })
+click(slot(18), tap)
+frames(6)
+check("half, then where", table.concat(all("carry")[1], " ") == "carry 0 12 18 1")
+frames(100)
+click(slot(12), tap)
+click(slot(12), tap)
+frames(6)
+check("two taps send it across", table.concat(all("quick")[1], " ") == "quick 0 12")
+frames(100)
+local finger2 = { UserInputType = tap, Position = middle(slot(9)), KeyCode = Enum.KeyCode.F15 }
+signalOf(slot(9), "InputBegan"):Fire(finger2)
+frames(40)
+signalOf(input, "InputEnded"):Fire(finger2, false)
+click(slot(22), tap)
+frames(6)
+check("holding takes half", table.concat(all("carry")[1], " ") == "carry 0 9 22 1")
+took("use")
+took("dig")
+signalOf(input, "TouchStarted"):Fire(finger, false)
+frames(40)
+signalOf(input, "TouchEnded"):Fire(finger, false)
+frames(6)
+check("nothing behind it is touched", took("use") == nil and took("dig") == nil)
+signalOf(called("X"), "Activated"):Fire({ UserInputType = tap })
+frames(6)
+
+-- And a gamepad
+input.PreferredInput = Enum.PreferredInput.Gamepad
+signalOf(input, "changed PreferredInput"):Fire()
+all("close")
+pad(Enum.KeyCode.ButtonY)
+frames(20)
+check("Y opens the bag", windowNow().Enabled)
+signalOf(slot(11), "SelectionGained"):Fire()
+signalOf(slot(11), "Activated"):Fire({ UserInputType = Enum.UserInputType.Gamepad1 })
+signalOf(slot(22), "SelectionGained"):Fire()
+pad(Enum.KeyCode.ButtonX)
+frames(6)
+check("A picks up, X puts one down", table.concat(all("carry")[1], " ") == "carry 0 11 22 2")
+pad(Enum.KeyCode.ButtonY)
+frames(6)
+check("Y sends it across", #all("quick") == 1)
+pad(Enum.KeyCode.ButtonB)
+frames(6)
+check("B closes, and doesn't sneak", not windowNow().Enabled and #all("close") == 1 and (took("move") or {})[7] // 2 % 2 == 0)
+
+-- On a phone, both ways up
+for name, size in { phone = Vector2.new(812, 375), tall = Vector2.new(390, 844) } :: { [string]: any } do
+	screenSize = size
+	windowNow().AbsoluteSize = size - Vector2.new(0, TOP)
+	signalOf(windowNow(), "changed AbsoluteSize"):Fire()
+	tell({ "window", { id = 8, kind = "generic_9x6", size = 54 } }, { "items", { w = 8, set = { { 100, "oak_planks", 64, 0, 0 }, { 153, "apple", 7, 0, 1 } } } })
+	frames(20)
+	local panel = windowNow().Panel
+	check("fits a phone, " .. name, panel.Size.X.Offset <= size.X and panel.Size.Y.Offset <= size.Y - TOP and slot(9).Size.X.Offset >= 28, `{panel.Size} {slot(9).Size}`)
+	shoot(name)
+	tell({ "window", { id = 0 } })
+	key(Enum.KeyCode.E)
+	frames(20)
+	shoot(name .. " bag")
+	key(Enum.KeyCode.E)
+	frames(6)
+end
+screenSize = Vector2.new(1280, 720)
+windowNow().AbsoluteSize = screenSize - Vector2.new(0, TOP)
+
 -- Bad moments
+key(Enum.KeyCode.E)
+frames(6)
 tell({ "health", { health = 0, food = 20 } })
 frames(6)
 took("move")
 frames(6)
-check("dying stops everything", took("move") == nil and text("You died"))
+check("dying stops everything", took("move") == nil and text("You died") and not windowNow().Enabled)
 local answer
 for _, d in playerGui:GetDescendants() do if d:IsA("TextButton") and d.Text == "Respawn" then answer = d end end
 signalOf(answer, "Activated"):Fire()
@@ -545,7 +824,10 @@ if painted then
 	wait("still works with no room for more", function() return shown() > 0 end)
 	room = math.huge
 end
-tell({ "left", { reason = "Server closed" } })
+tell({ "left", { reason = 70 } })
+frames(3)
+check("says it ended", text("Disconnected"))
+tell({ "word", { 70, "Server closed" } })
 frames(3)
 check("says why it ended", text("Server closed"))
 for _, d in playerGui:GetDescendants() do if d:IsA("TextButton") and d.Text == "Join again" then answer = d end end

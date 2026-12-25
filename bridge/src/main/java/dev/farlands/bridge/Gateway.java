@@ -190,6 +190,10 @@ public final class Gateway implements AutoCloseable {
             case "use" -> 7; // x, y, z, face, and where on the block (0-1 each)
             case "dig" -> 4; // x, y, z, face
             case "slot", "teleported", "drop", "hit", "interact" -> 1;
+            case "carry" -> 4; // window, from, to, how much
+            case "press", "throw", "make" -> 3; // window, slot or recipe, and which button or how many
+            case "quick" -> 2; // window, slot
+            case "close" -> 1; // window
             case "undig", "respawn", "item", "release", "swap" -> 0;
             default -> throw new IllegalArgumentException("Unknown input");
         };
@@ -199,7 +203,7 @@ public final class Gateway implements AutoCloseable {
             boolean entity = in.get(0).getAsString().equals("hit") || in.get(0).getAsString().equals("interact");
             if (!(Math.abs(v) <= (entity ? Integer.MAX_VALUE : 3.0e7))) throw new IllegalArgumentException("Number out of range");
         }
-        if ((numbers == 7 || numbers == 4) && (in.get(4).getAsInt() < 0 || in.get(4).getAsInt() > 5)) throw new IllegalArgumentException("Bad face");
+        if ((in.get(0).getAsString().equals("use") || in.get(0).getAsString().equals("dig")) && (in.get(4).getAsInt() < 0 || in.get(4).getAsInt() > 5)) throw new IllegalArgumentException("Bad face");
         if (in.get(0).getAsString().equals("slot") && (in.get(1).getAsInt() < 0 || in.get(1).getAsInt() > 8)) throw new IllegalArgumentException("Bad slot");
     }
 

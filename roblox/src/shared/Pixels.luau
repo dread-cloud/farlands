@@ -1,6 +1,7 @@
 --!strict
 --!native
 -- Prepares textures as the exact pixels to draw with. Plain Luau, no Roblox calls.
+local Art = require("./Art")
 local Base64 = require("./Base64")
 local Models = require("./Models")
 
@@ -19,7 +20,11 @@ function Pixels.image(self: Pixels, name: string): Image?
 	local found = self.images[name]
 	if found then return found end
 	local raw = self.textures[name]
-	if not raw then return nil end
+	if not raw then
+		local own = Art.paint(name)
+		if own then self.images[name] = own end
+		return own
+	end
 	local width, height, colours = raw[1], raw[2], raw[4]
 	local bytes = Base64.decode(raw[5])
 	local data = buffer.create(width * height * 4)

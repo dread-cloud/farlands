@@ -6,14 +6,15 @@ local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local AssetService = game:GetService("AssetService")
 
 local Loading = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("Loading")) :: any
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Aim = require(Shared.Aim)
+local Bag = require(Shared.Bag)
 local Physics = require(Shared.Physics)
 local Quality = require(Shared.Quality)
+local Recipes = require(Shared.Recipes)
 local World = require(Shared.World)
 local Controls = require(script.Parent.Controls)
 local Entities = require(script.Parent.Entities)
@@ -21,6 +22,7 @@ local Hud = require(script.Parent.Hud)
 local IconSheet = require(script.Parent.IconSheet)
 local Renderer = require(script.Parent.Renderer)
 local Sky = require(script.Parent.Sky)
+local Window = require(script.Parent.Window)
 
 local REACH, HIT_REACH = 4.5, 3
 local TICK = 1 / 20
@@ -39,7 +41,6 @@ renderer = Renderer.new(world, quality.reach, function() -- the device has no ro
 	quality:lower()
 	reach()
 end)
-local entities = Entities.new(renderer)
 
 local outgoing: { { any } } = {}
 local function send(...: any)
@@ -47,10 +48,14 @@ local function send(...: any)
 end
 local state: Physics.State? = nil
 local before: Physics.Vec = { x = 0, y = 0, z = 0 }
-local hotbar: { any } = {}
+local bag = Bag.new()
+local recipes = Recipes.new()
+local words: { [number]: string } = {} -- names and texts from Minecraft, once Roblox has checked them
+local entities = Entities.new(renderer, words)
 local slot, health, food, creative = 0, 20, 20, false
 local loading: number? = os.clock() -- since when; nil once there's a world to stand in
 local gone = false -- not in Minecraft right now
+local reason: number? = nil -- why it ended: the number of a text, see Words
 local usingItem, nextPlace = false, 0
 type Dig = { x: number, y: number, z: number, started: number, ticks: number? }
 local dig: Dig? = nil
@@ -59,17 +64,18 @@ local nextDig = 0
 local controls: Controls.Controls
 local hud: Hud.Hud
 local icons: IconSheet.IconSheet? = nil
-local function showHotbar()
-	hud:hotbar(hotbar, slot, function(item): (IconSheet.Icon?, Color3?)
-		local look = if item[3] and item[3] ~= 0 then world.looks[item[3]] else nil
-		local icon = if icons then icons:get(item[1], look) else nil
-		return icon, if look then Color3.fromRGB(look.color // 65536, look.color // 256 % 256, look.color % 256) else nil
-	end)
+local window: Window.Window
+local function item(): Bag.Item? -- in the hand
+	return bag:get(slot)
+end
+local function showQuick()
+	hud:quick(function(n) return bag:get(n) end, slot, icons, world.looks, function(i: { any }): string return window:itemName(i) end)
+	window.dirty = true
 end
 local function choose(n: number)
 	slot = n % 9
 	send("slot", slot)
-	showHotbar()
+	showQuick()
 end
 
 local function playing(): Physics.State?
@@ -97,8 +103,8 @@ end
 local function place(s: Physics.State, hit: Aim.Hit, now: number)
 	nextPlace = now + 0.2
 	send("use", hit.x, hit.y, hit.z, hit.face, hit.at[1], hit.at[2], hit.at[3])
-	local item = hotbar[slot + 1]
-	local block = item and item[3]
+	local held = item()
+	local block = held and held[3]
 	if not block or block == 0 or not world.looks[block] then return end
 	if Aim.answers(world:look(hit.state).name) and not controls.sneaking then return end
 	local x, y, z = hit.x, hit.y, hit.z
@@ -134,8 +140,8 @@ controls = Controls.new({
 			place(s, hit, os.clock())
 			if Aim.answers(world:look(hit.state).name) and not controls.sneaking then return end
 		end
-		local item = hotbar[slot + 1]
-		if item and item[1] and item[3] == 0 then
+		local held = item()
+		if held and held[3] == 0 then
 			usingItem = true
 			send("item")
 		end
@@ -152,6 +158,22 @@ controls = Controls.new({
 	swap = function()
 		if playing() then send("swap") end
 	end,
+	bag = function()
+		if not playing() or window.visible then return end
+		controls:drop()
+		controls.busy = true
+		hud.bar.Visible = false
+		window:show()
+	end,
+})
+window = Window.new(bag, recipes, world, words, {
+	send = send,
+	open = function() controls.does.bag() end,
+	closed = function()
+		controls.busy = false
+		hud.bar.Visible = true
+	end,
+	device = function() return controls:device() end,
 })
 hud = Hud.new(controls, function() -- the button on the message screen
 	if gone then
@@ -202,6 +224,8 @@ local on: { [string]: (any) -> () } = {
 		dig = nil
 		usingItem = false
 		controls:drop()
+		bag:open({})
+		window:hide()
 		Sky.world(w.w)
 		loading = os.clock()
 		Loading.show("Loading the world…")
@@ -223,28 +247,59 @@ local on: { [string]: (any) -> () } = {
 		hud:vitals(health, food)
 		if health <= 0 then
 			controls:drop()
+			window:close()
 			hud:say("You died", "Respawn")
 		elseif not gone then
 			hud:say(nil)
 		end
 	end,
-	hotbar = function(h)
-		hotbar = h.items
-		showHotbar()
+	items = function(e)
+		bag:set(e.set, e.w, e.all)
+		showQuick()
 	end,
+	window = function(w)
+		if not w.kind and bag.window.id == 0 then return end -- closed here already
+		bag:open(w)
+		if w.kind then
+			controls:drop()
+			controls.busy = true
+			hud.bar.Visible = false -- the window has the same row in it
+			window:show()
+		else
+			window:hide()
+		end
+	end,
+	progress = function(p)
+		if p.id == bag.window.id then bag.values = p.values end
+		window.dirty = true
+	end,
+	recipes = function(r) recipes:add(r) end,
+	known = function(k)
+		recipes:learn(k)
+		window.dirty = true
+	end,
+	word = function(w)
+		words[w[1]] = w[2]
+		if gone and reason == w[1] then hud:say(w[2], "Join again") end
+		entities:word(w[1], w[2])
+		showQuick()
+	end,
+	note = function(n) hud:tell(n.text) end,
 	held = function(h) -- the slot Minecraft remembers they had
 		slot = h.slot
-		showHotbar()
+		showQuick()
 	end,
 	dig = function(d)
 		if dig then dig.ticks = d.ticks end
 	end,
 	left = function(l)
 		gone = true
+		window:hide()
 		state = nil
 		controls:drop()
 		Loading.hide()
-		hud:say(l.reason, "Join again")
+		reason = l.reason
+		hud:say(words[reason] or "Disconnected", "Join again")
 	end,
 	spawn = function(e) entities:spawn(e) end,
 	move = function(m) entities:move(m[1], m[2]) end,
@@ -288,8 +343,8 @@ local function step(now: number)
 	end
 	local s = playing()
 	if s then
-		local item = hotbar[slot + 1]
-		local moves = controls:moves(item ~= nil and item[4] == 1)
+		local held = item()
+		local moves = controls:moves(held ~= nil and held[4] == 1)
 		local look = (workspace.CurrentCamera :: Camera).CFrame.LookVector
 		local yaw, pitch = math.deg(math.atan2(-look.X, look.Z)), -math.deg(math.asin(math.clamp(look.Y, -1, 1)))
 		local sprint = moves.sprint and food > 6
@@ -299,7 +354,7 @@ local function step(now: number)
 		local p = after.position
 		send("move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if moves.sneak then 2 else 0) + (if sprint then 4 else 0) + (if after.blocked then 8 else 0))
 		digging(after, now)
-		if controls.using and not usingItem and now >= nextPlace and item and item[3] and item[3] ~= 0 then -- holding it down builds on
+		if controls.using and not usingItem and now >= nextPlace and held and held[3] and held[3] ~= 0 then -- holding it down builds on
 			local hit = target(after, controls.point)
 			if hit then place(after, hit, now) end
 		end
@@ -350,6 +405,8 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 	end
 	renderer:step(if loading then 0.012 else 0.004)
 	entities:step(dt)
+	if icons then icons:step(if loading then 0.01 else 0.003) end
+	window:step()
 end)
 
 player:GetAttributeChangedSignal("Problem"):Connect(function()
@@ -374,18 +431,14 @@ task.spawn(function()
 	end
 end)
 Loading.tip(Controls.help())
-Loading.show("Getting the textures ready…", 0.2)
+Loading.show("Getting things ready…", 0.2)
 task.wait()
-local assets = ReplicatedStorage:FindFirstChild("Assets") -- made by scripts/textures.py, if whoever built this ran it
+local assets = ReplicatedStorage:FindFirstChild("Assets") -- made by scripts/textures.py, for private tests; normally there are none and we draw our own
 local data = if assets then HttpService:JSONDecode((require :: any)(assets)) else nil
 local painter = renderer:start(data)
 if painter then
 	icons = IconSheet.new(painter.models, painter.pixels)
-	pcall(function()
-		local wall = AssetService:CreateEditableImage({ Size = Vector2.new(64, 64) })
-		wall:WritePixelsBuffer(Vector2.zero, Vector2.new(64, 64), painter.pixels:cell(painter.models:cell("block/dirt", 0xFFFFFF, false), 64, 0))
-		Loading.backdrop(Content.fromObject(wall))
-	end)
+	window.icons = icons
 end
 Loading.show("Joining the Minecraft server…")
 remote:FireServer("ready")

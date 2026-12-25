@@ -35,6 +35,18 @@
 | `["hit",entity]`, `["interact",entity]` | Left- and right-click an entity |
 | `["item"]`, `["release"]` | Use what's in hand (eat, draw a bow), and let go |
 | `["drop",all]`, `["swap"]` | Drop one (0) or the whole stack (1); swap hands |
+| `["carry",window,from,to,how]` | Move everything (0), half (1) or one (2) from one slot to another. Swaps if they don't stack |
+| `["quick",window,slot]` | Send it to the other side (Shift-click) |
+| `["throw",window,slot,all]` | One (0) or all of it (1), onto the ground |
+| `["press",window,slot,button]` | A plain left (0) or right (1) click, for menus made by plugins |
+| `["make",window,recipe,many]` | Make it once (0) or as often as possible (1), and take it. The game sends at most four a second: Paper ignores more than five |
+| `["close",window]` | Also for the player's own bag, 0 |
+
+Inputs for a window that isn't open any more are ignored.
+
+Slots: 0 to 8 are the hotbar, 9 to 35 the bag, 36 to 39 boots, leggings, chestplate and helmet, 40 the other
+hand. 100 and up are those of the open window, as Minecraft numbers them. With none open, 100 is what the
+small crafting space makes and 101 to 104 are its places.
 
 Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 
@@ -55,7 +67,12 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `time` `p,time` | Time of day, 0 to 23999. Keep your own clock going from there |
 | `push` `p,v` | New velocity, blocks per 1/20 s |
 | `health` `p,health,food` | |
-| `hotbar` `p,items` | Nine of `[name,count,block,held]`, or `[]` for empty; `block` is 0 if it isn't one, `held` is 1 if it's used by holding the button |
+| `items` `p,w,set,all?` | What's in the slots that changed: `[slot,name,count,block,held,more?]`, or `[slot]` for empty. `w` is the window that was open. `block` is 0 if it isn't one, `held` is 1 if it's used by holding the button. `more`: `n` own name, `l` lines under it, `e` enchantments, `d` % it has left, `m` how many stack if not 64. `all`: forget everything from before |
+| `window` `p,id,kind,size,title?,menu?` | Opens; only `id` 0 means it closed. `title` is only sent if it isn't Minecraft's own. `menu`: made by a plugin, so its items are buttons |
+| `progress` `p,id,values` | Ten numbers of the open window, such as a furnace's fire and cooking time |
+| `recipes` `r:{id:recipe}` | Once each, before they're first used. `o` what it makes: `[name,count,block]`. `n` what it takes: `[how many,name,or name,...]`. `c` kind, `s` 1 if it fits without a workbench |
+| `known` `p,add,remove,all?` | Recipes the player has learnt and forgotten, by id |
+| `note` `p,text` | Something to tell the player |
 | `held` `p,slot` | The hotbar slot in hand, from last time |
 | `dig` `p,ticks` | How long the block takes to break |
 | `left` `p,reason` | |
@@ -75,3 +92,7 @@ Roblox compresses them itself.
 | --- | --- |
 | `chunk` `x,z,s,changes,low,floor` | From the surface up: section `low` and higher. `changes` happened since |
 | `deeper` `x,z,s,changes,low` | More of a chunk they have, now down to `low`, because they went down |
+| `word` `[number,text]` | A text that has passed Roblox's text filter |
+
+Names, titles, lines under an item and kick messages can be written by players, so Roblox's rules say they
+must be filtered first. In those places the events carry a number, and the `word` for it follows.

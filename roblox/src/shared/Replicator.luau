@@ -19,6 +19,8 @@ function Replicator.new(send: Send, radius: number)
 		looks = {} :: { any },
 		entities = {} :: { [number]: any },
 		viewers = {} :: { [string]: Viewer },
+		recipes = {} :: { any },
+		taught = {} :: { [string]: number }, -- how many of those each player has had
 	}, Replicator)
 end
 Replicator.DEEP = 3 -- chunks away that still get what's below the surface
@@ -27,6 +29,7 @@ export type Replicator = typeof(Replicator.new(nil :: any, 0))
 
 function Replicator.remove(self: Replicator, player: string)
 	self.viewers[player] = nil
+	self.taught[player] = nil
 end
 
 function Replicator.moved(self: Replicator, player: string, x: number, y: number, z: number)
@@ -90,6 +93,16 @@ function Replicator.event(self: Replicator, e: any)
 			self.entities[e.e] = nil
 			each(self, entity.w, nil, "despawn", e.e)
 		end
+	elseif t == "recipes" then
+		table.insert(self.recipes, e.r)
+	elseif t == "known" then
+		local had = self.taught[e.p] or 0
+		while had < #self.recipes do
+			had += 1
+			self.send(e.p, "recipes", self.recipes[had])
+		end
+		self.taught[e.p] = had
+		self.send(e.p, t, e)
 	elseif t == "world" then
 		self.viewers[e.p] = { world = e.w, x = 0, y = 0, z = 0, chunks = {}, looks = 0 }
 		self.send(e.p, "world", e)

@@ -1,5 +1,7 @@
 -- lune run roblox/tests/unit
 local Aim = require("../src/shared/Aim")
+local Art = require("../src/shared/Art")
+local Bag = require("../src/shared/Bag")
 local Bridge = require("../src/shared/Bridge")
 local Inputs = require("../src/shared/Inputs")
 local Icons = require("../src/shared/Icons")
@@ -8,8 +10,10 @@ local Models = require("../src/shared/Models")
 local Physics = require("../src/shared/Physics")
 local Pixels = require("../src/shared/Pixels")
 local Quality = require("../src/shared/Quality")
+local Recipes = require("../src/shared/Recipes")
 local Replicator = require("../src/shared/Replicator")
 local Touch = require("../src/shared/Touch")
+local Words = require("../src/shared/Words")
 local World = require("../src/shared/World")
 
 local passed = 0
@@ -346,11 +350,112 @@ local icon = Icons.draw(models, pixels, "stick", nil) :: buffer
 check("a flat item's picture", buffer.readu8(icon, 0) == 255 and buffer.readu8(icon, 3) == 255)
 local solid = Icons.draw(models, pixels, "stone", look("stone")) :: buffer
 check("a block from its corner", buffer.readu8(solid, 3) == 0 and buffer.readu8(solid, (24 * 48 + 24) * 4 + 3) > 0)
-check("nothing for what we don't know", Icons.draw(models, pixels, "mystery", nil) == nil)
+check("a parcel for what we don't know", buffer.readu8(Icons.draw(models, pixels, "mystery", nil) :: buffer, (24 * 48 + 24) * 4 + 3) == 255)
 
 -- The new inputs
 check("hit, eat, drop, swap", Inputs.check({ "hit", 2 ^ 31 - 1 }) and Inputs.check({ "item" }) and Inputs.check({ "drop", 1 }) and Inputs.check({ "swap" }))
 check("and not nonsense", not Inputs.check({ "hit", -1 }) and not Inputs.check({ "hit", 1.5 }) and not Inputs.check({ "drop", 2 }) and not Inputs.check({ "swap", 1 }))
 check("chests answer a click, stone doesn't", Aim.answers("ender_chest") and Aim.answers("oak_door") and not Aim.answers("iron_door") and not Aim.answers("stone"))
+
+-- The bag: what a click sends, and what it shows until the server answers
+local function said(inputs: { { any } }): string
+	local out = {}
+	for _, i in inputs do table.insert(out, table.concat(i, " ")) end
+	return table.concat(out, ", ")
+end
+local function filled(): any
+	local b = Bag.new()
+	b:set({ { 9, "dirt", 40, 1, 0 }, { 10, "dirt", 30, 1, 0 }, { 11, "stick", 5, 0, 0 }, { 12, "egg", 16, 0, 0, { m = 16 } }, { 13, "egg", 9, 0, 0, { m = 16 } }, { 14, "dirt", 3, 1, 0, { n = 4 } }, { 100, "oak_button", 1, 0, 0 } }, 0, true)
+	return b
+end
+local bag = filled()
+local function has(slot: number): string
+	local i = bag:get(slot)
+	return if i then `{i[1]} {i[2]}` else "-"
+end
+check("picks up", said(bag:click(11, {}, 0)) == "" and bag.held.slot == 11)
+check("puts down", said(bag:click(20, {}, 0)) == "carry 0 11 20 0" and has(11) == "-" and has(20) == "stick 5" and bag.held == nil)
+check("undone if there's no answer", not bag:expire(Bag.PATIENCE) and bag:expire(Bag.PATIENCE + 0.1) and has(11) == "stick 5" and has(20) == "-")
+check("fills a stack and leaves the rest", said(bag:carry(9, 10, 0, 0)) == "carry 0 9 10 0" and has(9) == "dirt 6" and has(10) == "dirt 64")
+bag = filled()
+check("no more than fits", said(bag:carry(13, 12, 0, 0)) ~= "" and has(12) == "egg 16" and has(13) == "egg 9")
+bag:carry(9, 14, 0, 0)
+check("a name keeps them apart", has(9) == "dirt 3" and has(14) == "dirt 40")
+bag = filled()
+bag:click(11, { right = true }, 0)
+check("half, rounded up", said(bag:click(20, {}, 0)) == "carry 0 11 20 1" and has(20) == "stick 3" and has(11) == "stick 2")
+bag:click(11, {}, 0)
+check("one at a time, still holding", said(bag:click(20, { right = true }, 0)) == "carry 0 11 20 2" and has(20) == "stick 4" and bag.held ~= nil)
+bag:click(20, { right = true }, 0)
+check("until there are none", has(20) == "stick 5" and bag.held == nil)
+bag = filled()
+check("a second tap sends it across", said(bag:click(9, { touch = true }, 0)) == "" and said(bag:click(9, { touch = true }, 0)) == "quick 0 9")
+bag:click(10, {}, 0)
+check("a second click puts it back", said(bag:click(10, {}, 0)) == "" and bag.held == nil)
+check("nothing goes into what's made", said(bag:carry(9, 100, 0, 0)) == "" and said(bag:throw(100, true, 0)) == "")
+bag:click(100, {}, 0)
+check("it's taken without a guess", said(bag:click(20, {}, 0)) == "carry 0 100 20 0" and has(100) == "oak_button 1" and has(20) == "-")
+bag:click(10, {}, 0)
+check("thrown one by one, then all", said(bag:outside(true, 0)) == "throw 0 10 0" and has(10) == "dirt 29" and said(bag:outside(false, 0)) == "throw 0 10 1" and has(10) == "-" and bag.held == nil)
+check("empty slots do nothing", said(bag:click(25, {}, 0)) == "" and said(bag:quick(25, 0)) == "" and said(bag:throw(25, true, 0)) == "" and said(bag:outside(false, 0)) == "")
+bag:click(11, {}, 0)
+bag:open({ id = 3, kind = "generic_9x3", size = 27 })
+check("a window opens with empty hands", bag.held == nil and has(100) == "-" and has(11) == "stick 5")
+bag:set({ { 101, "egg", 2, 0, 0 } }, 2)
+check("old news about another window", has(101) == "-")
+bag:set({ { 101, "egg", 2, 0, 0 } }, 3)
+bag:click(101, {}, 0)
+bag:set({ { 101 } }, 3)
+check("what's held may go", bag.held == nil and has(101) == "-")
+check("a chest isn't counted", bag:stock().egg == 25 and bag:stock().dirt == 73)
+check("closes", said(bag:close()) == "close 3" and bag.window.id == 0)
+bag:open({ id = 4, kind = "generic_9x1", size = 9, menu = true })
+check("a menu's items are buttons, whatever's there", said(bag:click(104, {}, 0)) == "press 4 104 0" and said(bag:click(104, { right = true, quick = true }, 0)) == "press 4 104 1")
+for _, i in { { "press", 4, 104, 0 }, { "quick", 0, 9 }, { "carry", 0, 9, 10, 2 }, { "throw", 0, 9, 1 }, { "make", 0, 812, 1 }, { "close", 0 } } :: { { any } } do check(i[1] .. " is an input", Inputs.check(i)) end
+for _, i in { { "press", 4, 104, 2 }, { "quick", 0, -1 }, { "quick", 0, 1.5 }, { "quick", 0 }, { "carry", 0, 9, 10, 3 }, { "carry", 0, 9, "10", 0 }, { "throw", 0, 1e9, 1 }, { "make", 0, -1, 0 }, { "close" }, { "close", 0 / 0 } } :: { { any } } do check(i[1] .. " with nonsense isn't", not Inputs.check(i)) end
+
+-- What can be made
+local known = Recipes.new()
+known:add({
+	["1"] = { o = { "stick", 4, 0 }, n = { { 2, "oak_planks", "birch_planks" } }, c = 3, s = 1 },
+	["2"] = { o = { "iron_pickaxe", 1, 0 }, n = { { 3, "iron_ingot" }, { 2, "stick" } }, c = 2 },
+	["3"] = { o = { "oak_boat", 1, 0 }, n = { { 1, "oak_planks", "birch_planks" }, { 4, "oak_planks" } }, c = 3, s = 1 },
+	["4"] = { o = { "crafting_table", 1, 77 }, n = { { 4, "oak_planks" } }, c = 3, s = 1 },
+})
+known:learn({ add = { 1, 2, 3, 9 }, remove = {}, all = true })
+local stock = { oak_planks = 4, birch_planks = 5, stick = 7, iron_ingot = 20 }
+check("any kind of planks, mixed", Recipes.times(known.all[1], stock) == 4)
+check("as many as the scarcest allows", Recipes.times(known.all[2], stock) == 3)
+check("doesn't waste the only kind that will do", Recipes.times(known.all[3], stock) == 1)
+check("none", Recipes.times(known.all[2], {}) == 0)
+local list = known:list(stock, false)
+check("what can be made here first, and only what's known", #list == 3 and list[1].id == 1 and list[2].id == 3 and list[3].id == 2 and list[3].big)
+check("at a workbench too", not known:list(stock, true)[3].big)
+known:learn({ add = { 4 }, remove = { 1, 2 } })
+check("learns and forgets", #known:list(stock, true) == 2 and known:block("crafting_table") == 77 and known:block("stick") == 0)
+
+-- Texts wait for the filter
+local waiting, through = {}, {}
+local clean: string? = "****"
+local words = Words.new(function() return clean end, function(id, text) through[id] = text end, function(f) table.insert(waiting, f) end)
+local e = { t = "items", w = 0, set = { { 5 }, { 6, "dirt", 1, 1, 0, { n = "bad name", l = { "bad name", "" } } } } } :: any
+words:hide(e)
+check("nothing gets by unfiltered", type(e.set[2][6].n) == "number" and e.set[2][6].l[1] == e.set[2][6].n and #e.words == 3 and next(through) == nil)
+for _, f in waiting do f() end
+check("until it's through", through[e.set[2][6].n] == "****" and words.texts[e.set[2][6].n] == "****")
+for _, n in { { t = "window", title = "shop" }, { t = "spawn", n = "Rex" }, { t = "left", reason = "go away" } } :: { any } do
+	words:hide(n)
+	check("nor a " .. n.t, type(n.title or n.n or n.reason) == "number")
+end
+clean = nil
+local first = words:id("later")
+waiting[#waiting]()
+check("tries again after an error", words:id("later") ~= first and words.texts[first] == nil)
+
+-- Our own drawings
+for _, name in { "stone", "oak_planks", "grass_block", "lava", "something_new" } do
+	local style = Art.style(look(name), {})
+	check("paints " .. name, #style.face == 6 and Art.paint(style.face[1]) ~= nil)
+end
 
 print(`{passed} checks passed`)

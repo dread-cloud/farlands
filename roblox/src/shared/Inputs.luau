@@ -4,7 +4,9 @@
 local Inputs = {}
 Inputs.MAX = 40 -- in one message
 
-local COUNT: { [string]: number } = { move = 6, use = 7, dig = 4, undig = 0, slot = 1, teleported = 1, respawn = 0, hit = 1, interact = 1, item = 0, release = 0, drop = 1, swap = 0 }
+local COUNT: { [string]: number } = { move = 6, use = 7, dig = 4, undig = 0, slot = 1, teleported = 1, respawn = 0, hit = 1, interact = 1, item = 0, release = 0, drop = 1, swap = 0,
+	press = 3, quick = 2, carry = 4, throw = 3, make = 3, close = 1 }
+local WINDOWS: { [string]: boolean } = { press = true, quick = true, carry = true, throw = true, make = true, close = true }
 
 local function whole(n: number, low: number, high: number): boolean
 	return n % 1 == 0 and n >= low and n <= high
@@ -29,6 +31,12 @@ function Inputs.check(input: any): { any }?
 	if kind == "slot" and not whole(copy[2], 0, 8) then return nil end
 	if (kind == "hit" or kind == "interact") and not whole(copy[2], 0, 2 ^ 31 - 1) then return nil end
 	if kind == "drop" and not whole(copy[2], 0, 1) then return nil end
+	if WINDOWS[kind] then -- all whole and small: a window, slots or a recipe, and which or how many
+		for i = 2, count + 1 do
+			if not whole(copy[i], 0, 100000) then return nil end
+		end
+		if count >= 3 and copy[count + 1] > (if kind == "carry" then 2 else 1) then return nil end
+	end
 	if kind == "teleported" and not whole(copy[2], 0, 3e7) then return nil end
 	return copy
 end

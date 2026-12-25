@@ -26,9 +26,9 @@ grep -q 'Ready for Roblox' "$out/server.log" || { echo "The server didn't start:
 setting() { sed -n "s/^$1: *//p" "$server/plugins/Farlands/config.yml" | tr -d "\"'"; }
 
 web=$(setting port)
-java -cp "$watcher" dev.farlands.plugin.JavaWatcher "$port" 30 > "$out/watcher.log" 2>&1 &
+java -cp "$watcher" dev.farlands.plugin.JavaWatcher "$port" 40 > "$out/watcher.log" 2>&1 &
 sleep 3
-timeout 60 lune run roblox/tests/play "http://127.0.0.1:${web:-8790}" "$(setting secret)" 2>&1 | while IFS= read -r line; do
+timeout 100 lune run roblox/tests/play "http://127.0.0.1:${web:-8790}" "$(setting secret)" 2>&1 | while IFS= read -r line; do
     case $line in "CONSOLE "*) echo "${line#CONSOLE }" >&3 ;; *) echo "$line" ;; esac
 done | tee "$out/play.log"
 

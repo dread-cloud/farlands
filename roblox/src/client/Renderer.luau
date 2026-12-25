@@ -4,6 +4,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Mesher = require(Shared.Mesher)
+local Models = require(Shared.Models)
 local World = require(Shared.World)
 local MeshPainter = require(script.Parent.MeshPainter)
 local PartPainter = require(script.Parent.PartPainter)
@@ -216,9 +217,9 @@ local function work(self: Renderer, painter: any)
 	end
 end
 
--- `textures` is what scripts/textures.py made, or nil. May wait a moment.
+-- `textures` is what scripts/textures.py made, or nil for our own look (shared/Art). May wait a moment.
 function Renderer.start(self: Renderer, textures: any?): MeshPainter.MeshPainter?
-	local meshes = if textures then MeshPainter.new(textures, STUDS) else nil
+	local meshes = MeshPainter.new(textures or Models.EMPTY, STUDS)
 	self.painter = meshes or PartPainter.new(STUDS)
 	for _ = 1, WORKERS do
 		task.spawn(work, self, self.painter)

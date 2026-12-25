@@ -1,27 +1,22 @@
 --!strict
--- Hotbar, hearts and food, crosshair, digging progress, messages, and the buttons on touch screens.
+-- Always on screen: the quick bar, health and food, the aiming dot, digging progress, messages, and buttons on touch screens.
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Icons = require(ReplicatedStorage:WaitForChild("Shared").Icons)
+local World = require(ReplicatedStorage:WaitForChild("Shared").World)
 local Controls = require(script.Parent.Controls)
 local IconSheet = require(script.Parent.IconSheet)
+local SlotView = require(script.Parent.SlotView)
+local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("Theme")) :: any
+local make = SlotView.make
 
 local Hud = {}
 Hud.__index = Hud
 
-local function make(class: string, parent: Instance?, props: { [string]: any }): any
-	local i = Instance.new(class) :: any
-	for k, v in props do
-		i[k] = v
-	end
-	i.Parent = parent
-	return i
-end
-local DARK, WHITE = Color3.fromRGB(20, 20, 24), Color3.new(1, 1, 1)
 local player = Players.LocalPlayer :: Player
 
 -- onButton: the button on the message screen
@@ -38,18 +33,19 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	local gui = make("ScreenGui", player:WaitForChild("PlayerGui"), { Name = "FarlandsHud", ResetOnSpawn = false })
 	-- Roblox keeps `gui` clear of its top bar, so the middle of that isn't where the camera points. This is the whole screen.
 	local whole = make("ScreenGui", player:WaitForChild("PlayerGui"), { Name = "FarlandsScreen", ResetOnSpawn = false, ScreenInsets = Enum.ScreenInsets.None, DisplayOrder = 1 })
-	local crosshair = make("Frame", whole, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1 })
-	for _, size in { UDim2.new(1, 0, 0, 2), UDim2.new(0, 2, 1, 0) } do
-		make("Frame", crosshair, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = size, BackgroundColor3 = WHITE, BackgroundTransparency = 0.2, BorderSizePixel = 0 })
-	end
-	local bar = make("Frame", gui, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8), Size = UDim2.fromOffset(9 * 44, 44), BackgroundTransparency = 1 })
-	make("UIListLayout", bar, { FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder })
-	local slots = {}
+	local crosshair = make("Frame", whole, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = Theme.text, BorderSizePixel = 0 })
+	make("UICorner", crosshair, { CornerRadius = UDim.new(0.5, 0) })
+	make("UIStroke", crosshair, { Color = Color3.new(0, 0, 0), Thickness = 1.5, Transparency = 0.5 })
+	local screen = (workspace.CurrentCamera :: Camera).ViewportSize
+	local size = math.clamp(math.min((screen.X - 24) / 10.8, screen.Y / 7), 30, Theme.hudSlot) // 1
+	local step = size * (1 + Theme.gap)
+	local long = step * 9 - size * Theme.gap
+	local bar = make("Frame", gui, { Name = "Quick", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8), Size = UDim2.fromOffset(long, size), BackgroundTransparency = 1 })
+	local slots: { SlotView.View } = {}
 	for i = 1, 9 do
-		local slot = make("TextButton", bar, { LayoutOrder = i, Size = UDim2.new(1 / 9, 0, 1, 0), BackgroundColor3 = DARK, BackgroundTransparency = 0.4, Text = "", AutoButtonColor = false })
-		local edge = make("UIStroke", slot, { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Color = WHITE, Thickness = 1, Transparency = 0.7 })
-		local icon = make("ImageLabel", slot, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.82, 0.82), BorderSizePixel = 0, Visible = false, ImageRectSize = Vector2.one * Icons.SIZE, ResampleMode = Enum.ResamplerMode.Pixelated })
-		local count = make("TextLabel", slot, { Size = UDim2.new(1, -4, 1, -2), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = WHITE, TextStrokeTransparency = 0.3, Text = "", TextXAlignment = Enum.TextXAlignment.Right, TextYAlignment = Enum.TextYAlignment.Bottom })
+		local view = SlotView.new(bar, size, Theme.panel, UDim2.fromOffset((i - 1) * step, 0))
+		local slot = view.button
+		slot.BackgroundTransparency = Theme.hudClear
 		-- A tap picks the slot; on touch screens holding it drops the item, as in Bedrock
 		local pressed = 0
 		slot.InputBegan:Connect(function(input: InputObject)
@@ -66,23 +62,29 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 		slot.InputEnded:Connect(function()
 			pressed += 1
 		end)
-		slots[i] = { edge = edge, icon = icon, count = count }
+		slots[i] = view
 	end
-	local function label(place: UDim2, size: number, align: Enum.TextXAlignment): any
-		return make("TextLabel", gui, { AnchorPoint = Vector2.new(0.5, 1), Position = place, Size = UDim2.fromOffset(9 * 44, size + 6), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = size, TextColor3 = WHITE, TextStrokeTransparency = 0.5, RichText = true, Text = "", TextXAlignment = align })
+	local function meter(x: number, colour: Color3): any
+		local tall = math.max(12, size * 0.34) // 1
+		local back = make("Frame", bar, { Position = UDim2.fromOffset(x, -tall - 6), Size = UDim2.fromOffset(long / 2 - 4, tall), BackgroundColor3 = Theme.panel, BackgroundTransparency = Theme.hudClear, BorderSizePixel = 0 })
+		make("UICorner", back, { CornerRadius = UDim.new(0.5, 0) })
+		local fill = make("Frame", back, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = colour, BorderSizePixel = 0 })
+		make("UICorner", fill, { CornerRadius = UDim.new(0.5, 0) })
+		local text = make("TextLabel", back, { Position = UDim2.fromOffset(tall * 0.5, 0), Size = UDim2.new(1, -tall, 1, 0), BackgroundTransparency = 1, Font = Theme.bold, TextSize = tall * 0.85, TextColor3 = Theme.text, TextStrokeTransparency = 0.6, Text = "", TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 2 })
+		return { fill = fill, text = text }
 	end
-	local health = label(UDim2.new(0.5, 0, 1, -54), 18, Enum.TextXAlignment.Left)
-	local food = label(UDim2.new(0.5, 0, 1, -54), 18, Enum.TextXAlignment.Right)
-	local item = label(UDim2.new(0.5, 0, 1, -80), 16, Enum.TextXAlignment.Center)
-	local progress = make("Frame", whole, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 18), Size = UDim2.fromOffset(80, 5), BackgroundColor3 = DARK, BorderSizePixel = 0, Visible = false })
-	local fill = make("Frame", progress, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0 })
+	local health, food = meter(0, Theme.health), meter(long / 2 + 4, Theme.food)
+	local item = make("TextLabel", bar, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -size * 0.34 - 14), Size = UDim2.fromOffset(long, 22), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 17, TextColor3 = Theme.text, TextStrokeTransparency = 0.5, Text = "" })
+	local progress = make("Frame", whole, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 18), Size = UDim2.fromOffset(80, 6), BackgroundColor3 = Theme.panel, BorderSizePixel = 0, Visible = false })
+	make("UICorner", progress, { CornerRadius = UDim.new(0.5, 0) })
+	local fill = make("Frame", progress, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.accent, BorderSizePixel = 0 })
+	make("UICorner", fill, { CornerRadius = UDim.new(0.5, 0) })
 
 	-- Touch buttons
 	local buttons = make("Frame", gui, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false })
 	local function button(place: UDim2, size: number, sign: string): any
-		local b = make("TextButton", buttons, { AnchorPoint = Vector2.new(0.5, 0.5), Position = place, Size = UDim2.fromOffset(size, size), BackgroundColor3 = DARK, BackgroundTransparency = 0.5, AutoButtonColor = false, Font = Enum.Font.GothamBold, TextSize = size * 0.42, TextColor3 = WHITE, TextTransparency = 0.1, Text = sign })
-		make("UICorner", b, { CornerRadius = UDim.new(0, 8) })
-		make("UIStroke", b, { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Color = WHITE, Thickness = 2, Transparency = 0.6 })
+		local b = make("TextButton", buttons, { AnchorPoint = Vector2.new(0.5, 0.5), Position = place, Size = UDim2.fromOffset(size, size), BackgroundColor3 = Theme.panel, BackgroundTransparency = 0.4, AutoButtonColor = false, Font = Theme.bold, TextSize = size * 0.42, TextColor3 = Theme.text, TextTransparency = 0.1, Text = sign })
+		make("UICorner", b, { CornerRadius = UDim.new(0.3, 0) })
 		return b
 	end
 	local jump = button(UDim2.new(1, -72, 1, -84), 76, "▲")
@@ -96,9 +98,13 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	sneak.Activated:Connect(function()
 		controls.sneaking = not controls.sneaking
 	end)
+	local bagButton = make("TextButton", bar, { Name = "Bag", Position = UDim2.fromOffset(long + size * 0.2, 0), Size = UDim2.fromOffset(size * 1.15, size), BackgroundColor3 = Theme.accent, BackgroundTransparency = 0.1, AutoButtonColor = false, Font = Theme.bold, TextSize = size * 0.36, TextColor3 = Theme.onAccent, Text = "Bag", BorderSizePixel = 0 })
+	make("UICorner", bagButton, { CornerRadius = UDim.new(Theme.corner, 0) })
+	bagButton.Activated:Connect(function() controls.does.bag() end)
 	local function device()
 		local touch = controls:device() == "touch"
 		buttons.Visible = touch
+		bagButton.Visible = touch
 		crosshair.Visible = not touch -- you tap what you mean instead
 	end
 	device()
@@ -115,47 +121,31 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 		theirs:GetPropertyChangedSignal("Visible"):Connect(hide)
 	end)
 
-	local hurt = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(190, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 0 })
-	local cover = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = DARK, BackgroundTransparency = 0.25, BorderSizePixel = 0, Visible = false, Active = true, ZIndex = 5 })
-	local message = make("TextLabel", cover, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.new(0.8, 0, 0, 80), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 22, TextWrapped = true, TextColor3 = WHITE, Text = "", ZIndex = 5 })
+	local hurt = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.bad, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 0 })
+	local cover = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.dim, BackgroundTransparency = 0.25, BorderSizePixel = 0, Visible = false, Active = true, ZIndex = 5 })
+	local message = make("TextLabel", cover, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.new(0.8, 0, 0, 80), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 26, TextWrapped = true, TextColor3 = Theme.text, Text = "", ZIndex = 5 })
 	-- Modal frees the mouse while this button is showing
-	local answer = make("TextButton", cover, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.6), Size = UDim2.fromOffset(180, 46), BackgroundColor3 = Color3.fromRGB(70, 140, 70), BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 18, TextColor3 = WHITE, Modal = true, Visible = false, ZIndex = 5 })
+	local answer = make("TextButton", cover, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.6), Size = UDim2.fromOffset(180, 46), BackgroundColor3 = Theme.accent, BorderSizePixel = 0, Font = Theme.bold, TextSize = 20, TextColor3 = Theme.onAccent, Modal = true, Visible = false, ZIndex = 5 })
+	make("UICorner", answer, { CornerRadius = UDim.new(0.25, 0) })
 	answer.Activated:Connect(onButton)
+	local note = make("TextLabel", gui, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(0.8, 0, 0, 26), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 19, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
 	return setmetatable({
-		controls = controls, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, hurt = hurt, sneak = sneak,
-		cover = cover, message = message, button = answer, named = 0, before = 20,
+		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, hurt = hurt, sneak = sneak,
+		cover = cover, message = message, button = answer, note = note, noted = 0, named = 0, itemName = "", before = 20,
 	}, Hud)
 end
 export type Hud = typeof(Hud.new(nil :: any, nil :: any))
 
-local function plain(name: string): string
-	local text = string.gsub(name, "_", " ")
-	return string.upper(string.sub(text, 1, 1)) .. string.sub(text, 2)
-end
-
--- `picture` gives an item's icon, or else the colour of its block
-function Hud.hotbar(self: Hud, items: { any }, selected: number, picture: (any) -> (IconSheet.Icon?, Color3?))
-	for i, slot in self.slots do
-		local item = items[i]
-		local has = item ~= nil and item[1] ~= nil
-		slot.icon.Visible = has
-		slot.count.Text = if has and item[2] > 1 then tostring(item[2]) else ""
-		if has then
-			local icon, colour = picture(item)
-			slot.icon.BackgroundTransparency = if icon then 1 else 0
-			slot.icon.BackgroundColor3 = colour or Color3.fromRGB(190, 170, 120)
-			slot.icon.ImageTransparency = if icon then 0 else 1
-			if icon then
-				slot.icon.ImageContent = icon.image
-				slot.icon.ImageRectOffset = icon.corner
-			end
-		end
-		slot.edge.Transparency = if i - 1 == selected then 0 else 0.7
-		slot.edge.Thickness = if i - 1 == selected then 3 else 1
+-- `called` gives an item's name
+function Hud.quick(self: Hud, items: (number) -> { any }?, selected: number, icons: IconSheet.IconSheet?, looks: { [number]: World.Look }, called: ({ any }) -> string)
+	for i, view in self.slots do
+		SlotView.show(view, icons, items(i - 1), looks)
+		SlotView.mark(view, i - 1 == selected)
 	end
-	local held = items[selected + 1]
-	local name = if held and held[1] then plain(held[1]) else ""
-	if name == self.item.Text then return end
+	local held = items(selected)
+	local name = if held then called(held) else ""
+	if name == self.itemName then return end
+	self.itemName = name
 	self.item.Text = name
 	self.named += 1
 	local mine = self.named
@@ -164,19 +154,26 @@ function Hud.hotbar(self: Hud, items: { any }, selected: number, picture: (any) 
 	end)
 end
 
-local function row(sign: string, colour: string, amount: number): string
-	local full = math.clamp(math.ceil(amount / 2), 0, 10)
-	return `<font color="{colour}">{string.rep(sign, full)}</font><font color="#3a3a3a">{string.rep(sign, 10 - full)}</font>`
-end
-
 function Hud.vitals(self: Hud, health: number, food: number)
-	self.health.Text = row("♥", "#ff2a2a", health)
-	self.food.Text = row("●", "#d08a3c", food)
+	for _, m in { { self.health, health }, { self.food, food } } :: { any } do
+		m[1].fill.Size = UDim2.fromScale(math.clamp(m[2] / 20, 0, 1), 1)
+		m[1].text.Text = tostring(math.ceil(m[2]))
+	end
 	if health < self.before then
 		self.hurt.BackgroundTransparency = 0.65
 		TweenService:Create(self.hurt, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
 	end
 	self.before = health
+end
+
+-- A line at the top for a few seconds
+function Hud.tell(self: Hud, text: string)
+	self.note.Text = text
+	self.noted += 1
+	local mine = self.noted
+	task.delay(4, function()
+		if self.noted == mine then self.note.Text = "" end
+	end)
 end
 
 -- `at` is where on the screen, for a finger; otherwise it's under the crosshair.
@@ -189,7 +186,7 @@ function Hud.digging(self: Hud, part: number?, at: Vector2?)
 end
 
 function Hud.step(self: Hud)
-	self.sneak.BackgroundColor3 = if self.controls.sneaking then Color3.fromRGB(70, 140, 70) else DARK
+	self.sneak.BackgroundColor3 = if self.controls.sneaking then Theme.good else Theme.panel
 end
 
 -- Covers the screen with a message, or uncovers it with nil.

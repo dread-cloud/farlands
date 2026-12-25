@@ -5,9 +5,11 @@ local process = require("@lune/process")
 local serde = require("@lune/serde")
 local task = require("@lune/task")
 local Aim = require("../src/shared/Aim")
+local Bag = require("../src/shared/Bag")
 local Bridge = require("../src/shared/Bridge")
 local Inputs = require("../src/shared/Inputs")
 local Physics = require("../src/shared/Physics")
+local Recipes = require("../src/shared/Recipes")
 local Replicator = require("../src/shared/Replicator")
 local World = require("../src/shared/World")
 
@@ -71,7 +73,14 @@ local replicator = Replicator.new(function(id, kind, payload)
 		c.digTicks = payload.ticks
 		c.digTold = os.clock()
 	elseif kind == "held" then c.held = payload.slot
-	elseif kind == "hotbar" then c.hotbar = payload.items
+	elseif kind == "items" then c.bag:set(payload.set, payload.w, payload.all)
+	elseif kind == "window" then
+		c.bag:open(payload)
+		c.windows += 1
+	elseif kind == "progress" then c.bag.values = payload.values
+	elseif kind == "recipes" then c.recipes:add(payload)
+	elseif kind == "known" then c.recipes:learn(payload)
+	elseif kind == "note" then c.note = payload.text
 	elseif kind == "health" then c.health = payload.health
 	elseif kind == "push" and c.state then c.state.velocity = { x = payload.v[1], y = payload.v[2], z = payload.v[3] }
 	elseif kind == "spawn" then c.entities[payload.e] = payload
@@ -85,7 +94,7 @@ for i = 1, count do
 	local id = tostring(first + i - 1)
 	clients[id] = {
 		id = id, name = if count == 1 then "RobloxTester1" else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
-		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, hotbar = {},
+		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, bag = Bag.new(), recipes = Recipes.new(), windows = 0,
 	}
 end
 
@@ -187,6 +196,11 @@ elseif count == 1 then
 	local function console(command: string)
 		print("CONSOLE " .. command)
 	end
+	-- What the server says is in a slot (not what the game guessed)
+	local function has(slot: number, name: string, count: number?): boolean
+		local item = me.bag.items[slot]
+		return item ~= nil and item[1] == name and (count == nil or item[2] == count)
+	end
 	local moved = me.teleports
 	console("clear " .. mc)
 	console("kill @e[type=cow]")
@@ -196,7 +210,7 @@ elseif count == 1 then
 	console(`tp {mc} 0.5 -60 0.5 0 0`)
 	console(`give {mc} stone 64`)
 	wait("moved to the start by the server", 10, function() return me.teleports > moved and me.state.onGround end)
-	wait("got the stone the test gave us", 10, function() return me.hotbar[1] and me.hotbar[1][1] == "stone" end)
+	wait("got the stone the test gave us", 10, function() return has(0, "stone") end)
 	push(me, { "slot", 0 }) -- Minecraft remembers the one from last time
 	local teleports = me.teleports
 	local start = me.state.position
@@ -245,7 +259,7 @@ elseif count == 1 then
 	push(me, { "use", at.x, at.y, at.z, at.face, at.at[1], at.at[2], at.at[3] })
 	print(`PLACES ({at.x + s[1]}, {at.y + s[2]}, {at.z + s[3]})`)
 	wait("placed stone", 5, function() return me.world:look(me.world:get(at.x + s[1], at.y + s[2], at.z + s[3]) or 0).name == "stone" end)
-	wait("one stone fewer in the hotbar", 3, function() return me.hotbar[1][2] == 63 end)
+	wait("one stone fewer in the hotbar", 3, function() return has(0, "stone", 63) end)
 	local java = 0
 	for _, e in me.entities do if e.n == "JavaWatcher" then java += 1 end end
 	assert(java == 1, "should see the Java player")
@@ -268,19 +282,124 @@ elseif count == 1 then
 	push(me, { "hit", target })
 	wait("hit it, and it's gone", 4, function() return me.gone[target] end)
 	console(`item replace entity {mc} hotbar.1 with golden_apple 2`)
-	wait("got something to eat", 5, function() return me.hotbar[2] and me.hotbar[2][1] == "golden_apple" and me.hotbar[2][4] == 1 end)
+	wait("got something to eat", 5, function() return has(1, "golden_apple", 2) and me.bag.items[1][4] == 1 end)
 	push(me, { "slot", 1 })
 	push(me, { "item" })
-	wait("ate one", 4, function() return me.hotbar[2][2] == 1 end)
+	wait("ate one", 4, function() return has(1, "golden_apple", 1) end)
 	push(me, { "release" })
 	push(me, { "drop", 0 })
-	wait("dropped the other", 3, function() return me.hotbar[2][1] == nil end)
+	wait("dropped the other", 3, function() return me.bag.items[1] == nil end)
 	push(me, { "slot", 0 })
 	push(me, { "swap" })
-	wait("stone to the other hand", 3, function() return me.hotbar[1][1] == nil end)
+	wait("stone to the other hand", 3, function() return me.bag.items[0] == nil and has(40, "stone") end)
 	push(me, { "swap" })
-	wait("and back", 3, function() return me.hotbar[1][1] == "stone" end)
+	wait("and back", 3, function() return has(0, "stone") end)
 	assert(me.time and me.held, "told the time of day and the slot in hand")
+
+	-- The bag, a chest, making things and a furnace. `play` sends what the game's own bag code answers to a click.
+	local function play(inputs: { { any } })
+		assert(#inputs > 0, "that click did nothing")
+		for _, i in inputs do push(me, i) end
+	end
+	local function total(name: string): number
+		local n = 0
+		for slot, item in me.bag.items do if item[1] == name and slot ~= me.bag:result() then n += item[2] end end
+		return n
+	end
+	local function find(name: string, from: number, to: number): number?
+		for slot = from, to do if has(slot, name) then return slot end end
+		return nil
+	end
+	local bx, by, bz = math.floor(me.state.position.x) + 1, math.floor(me.state.position.y), math.floor(me.state.position.z)
+	local function open(block: string, kind: string)
+		console(`setblock {bx} {by} {bz} {block}`)
+		wait("there's a " .. kind, 4, function()
+			local look = me.world:look(me.world:get(bx, by, bz) or 0)
+			return look and string.find(block, "^" .. look.name) ~= nil
+		end)
+		push(me, { "use", bx, by, bz, 1, 0.5, 0.875, 0.5 })
+		wait("which opens", 4, function() return me.bag.window.kind == kind end)
+	end
+	local function close()
+		play(me.bag:close())
+		task.wait(0.4)
+	end
+	console("clear " .. mc)
+	console(`recipe give {mc} *`)
+	wait("knows every recipe", 6, function()
+		local n = 0
+		for _ in me.recipes.known do n += 1 end
+		return n > 500 and next(me.bag.items) == nil
+	end)
+	local function make(name: string, many: boolean)
+		for _, e in me.recipes:list(me.bag:stock(), me.bag.window.kind == "crafting") do
+			if e.recipe.o[1] == name and e.times > 0 and not e.big then
+				push(me, { "make", me.bag.window.id, e.id, if many then 1 else 0 })
+				return
+			end
+		end
+		print("FAILED: can't make " .. name)
+		process.exit(1)
+	end
+	open('chest\{Items:[\{Slot:0b,id:"minecraft:oak_log",count:9\},\{Slot:13b,id:"minecraft:iron_helmet",count:1\}]\}', "generic_9x3")
+	wait("with what's in it", 3, function() return has(100, "oak_log", 9) and has(113, "iron_helmet", 1) end)
+	play(me.bag:click(100, { quick = true }, os.clock()))
+	wait("sent the logs across", 3, function() return me.bag.items[100] == nil and find("oak_log", 0, 35) end)
+	me.bag:click(find("oak_log", 0, 35) :: number, { right = true }, os.clock())
+	play(me.bag:click(120, {}, os.clock()))
+	wait("put half of them back", 3, function() return has(120, "oak_log", 5) and total("oak_log") == 9 end)
+	me.bag:click(113, {}, os.clock())
+	play(me.bag:click(30, {}, os.clock()))
+	wait("picked up the helmet", 3, function() return has(30, "iron_helmet") and me.bag.items[113] == nil end)
+	close()
+	console(`execute if data block {bx} {by} {bz} \{Items:[\{Slot:20b,count:5\}]\} run give {mc} paper`)
+	wait("the chest has them too", 3, function() return total("paper") == 1 end)
+	play(me.bag:quick(30, os.clock()))
+	wait("wears the helmet", 3, function() return has(39, "iron_helmet") and me.bag.items[30] == nil end)
+	make("oak_planks", false)
+	wait("made four planks", 3, function() return total("oak_planks") == 4 and total("oak_log") == 3 end)
+	task.wait(0.3)
+	make("oak_planks", true)
+	wait("and all the rest", 4, function() return total("oak_planks") == 16 and total("oak_log") == 0 end)
+	local planks = find("oak_planks", 0, 35) :: number
+	push(me, { "carry", 0, planks, 101, 2 })
+	wait("one plank by hand makes a button", 3, function() return has(100, "oak_button", 1) and has(101, "oak_planks", 1) end)
+	me.bag:click(100, {}, os.clock())
+	play(me.bag:click(33, {}, os.clock()))
+	wait("took it", 3, function() return has(33, "oak_button", 1) and me.bag.items[101] == nil and total("oak_planks") == 15 end)
+	open("crafting_table", "crafting")
+	make("chest", false)
+	wait("made a chest at the workbench", 3, function() return total("chest") == 1 and total("oak_planks") == 7 end)
+	me.bag:click(find("oak_planks", 0, 35) :: number, {}, os.clock())
+	play(me.bag:click(105, { right = true }, os.clock()))
+	wait("left a plank in it", 3, function() return has(105, "oak_planks", 1) end)
+	close()
+	wait("and got it back", 3, function() return total("oak_planks") == 7 end)
+	console(`item replace entity {mc} hotbar.3 with raw_iron 2`)
+	console(`item replace entity {mc} hotbar.4 with coal 2`)
+	open("furnace", "furnace")
+	wait("got iron and coal", 3, function() return has(3, "raw_iron", 2) and has(4, "coal", 2) end)
+	play(me.bag:quick(3, os.clock()))
+	play(me.bag:quick(4, os.clock()))
+	wait("both in the right place", 3, function() return has(100, "raw_iron", 2) and has(101, "coal", 1) end)
+	wait("it's cooking", 3, function() return (me.bag.values[3] or 0) > 0 and (me.bag.values[1] or 0) > 0 end)
+	wait("and done", 14, function() return has(102, "iron_ingot", 1) end)
+	play(me.bag:quick(102, os.clock()))
+	wait("took the iron", 3, function() return find("iron_ingot", 0, 35) end)
+	console(`setblock {bx} {by} {bz} air`)
+	wait("it closes when the furnace goes", 4, function() return me.bag.window.id == 0 end)
+	if process.env.FARLANDS_TEST_MENU then -- a plugin on the test server that opens a menu
+		console("testmenu " .. me.name)
+		wait("a plugin's menu opens", 4, function() return me.bag.window.menu and has(104, "compass") end)
+		assert(me.bag.items[104][5].n, "with its own names")
+		push(me, { "carry", me.bag.window.id, 104, 20, 0 }) -- as a cheater would
+		push(me, { "quick", me.bag.window.id, 104 })
+		task.wait(1)
+		assert(total("compass") == 1 and has(104, "compass"), "took an item out of a menu")
+		play(me.bag:click(104, { right = true }, os.clock()))
+		wait("and pressing it works", 4, function() return total("emerald") == 1 end)
+	end
+
 	console("effect clear " .. mc) -- the apple's
 	console(`damage {mc} 6`)
 	wait("got hurt", 5, function() return me.health == 14 end)
