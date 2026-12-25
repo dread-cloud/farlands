@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.flattener.ComponentFlattener;
 import net.kyori.adventure.text.flattener.FlattenerListener;
-import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.Style;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -21,15 +20,38 @@ import java.util.Map;
  */
 record Styled(String text, JsonArray spans) {
     static final Styled NONE = new Styled("", null);
+    private static final ComponentFlattener FLATTENER = flattener();
+
+    /** Paper's own, because that one knows Minecraft's translations. */
+    private static ComponentFlattener flattener() {
+        try {
+            return (ComponentFlattener) Class.forName("io.papermc.paper.adventure.PaperAdventure").getField("FLATTENER").get(null);
+        } catch (ReflectiveOperationException e) {
+            return ComponentFlattener.basic();
+        }
+    }
+
     private static final String[] DYES = {"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"};
     private static final int[] INKS = {0xFFFFFF, 0xFF681F, 0xFF00FF, 0x9AC0CD, 0xFFFF00, 0xBFFF00, 0xFF69B4, 0x808080, 0xD3D3D3, 0x00FFFF, 0xA020F0, 0x0000FF, 0x8B4513, 0x00FF00, 0xFF0000, 0x000000};
+
+    private static final int[] OLD = {0, 0xAA, 0xAA00, 0xAAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA, 0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};
 
     static Styled of(Component c, int most) {
         return c == null ? NONE : of(List.of(c), most);
     }
 
+    /** A text with line breaks of its own. */
+    static Styled split(Component c, int most, int lines) {
+        return of(List.of(c), most, lines - 1);
+    }
+
     /** Several lines as one text, with at most that many letters each. */
     static Styled of(List<Component> lines, int most) {
+        return of(lines, most, 0);
+    }
+
+    private static Styled of(List<Component> lines, int most, int more) {
+        int[] breaks = {more};
         StringBuilder text = new StringBuilder();
         JsonArray spans = new JsonArray();
         int[] last = {0, -1, 0}; // the stretch being added to
@@ -38,7 +60,7 @@ record Styled(String text, JsonArray spans) {
             if (i > 0) append(text, spans, last, "\n", last[1], last[2]);
             int[] room = {most};
             ArrayDeque<Style> styles = new ArrayDeque<>();
-            ComponentFlattener.basic().flatten(lines.get(i), new FlattenerListener() {
+            FLATTENER.flatten(lines.get(i), new FlattenerListener() {
                 @Override
                 public void pushStyle(Style style) {
                     styles.push(styles.isEmpty() ? style : styles.peek().merge(style));
@@ -46,10 +68,6 @@ record Styled(String text, JsonArray spans) {
 
                 @Override
                 public void component(String s) {
-                    s = s.replaceAll("[\\p{Cntrl}\u00a7]", "");
-                    int count = Math.min(room[0], s.codePointCount(0, s.length()));
-                    if (count == 0) return;
-                    room[0] -= count;
                     Style style = styles.isEmpty() ? Style.empty() : styles.peek();
                     TextColor color = style.color();
                     int bits = 0;
@@ -57,8 +75,37 @@ record Styled(String text, JsonArray spans) {
                     if (style.hasDecoration(TextDecoration.ITALIC)) bits |= 2;
                     if (style.hasDecoration(TextDecoration.UNDERLINED)) bits |= 4;
                     if (style.hasDecoration(TextDecoration.STRIKETHROUGH)) bits |= 8;
-                    if (color != null && !color.equals(NamedTextColor.WHITE) || bits != 0) special[0] = true;
-                    append(text, spans, last, s.substring(0, s.offsetByCodePoints(0, count)), color == null ? -1 : color.value(), bits);
+                    int usual = color == null ? -1 : color.value(), ink = usual, look = bits;
+                    String[] pieces = s.split("\u00a7", -1); // the old way to colour text, which many plugins still use
+                    for (int n = 0; n < pieces.length; n++) {
+                        String piece = pieces[n];
+                        if (n > 0 && !piece.isEmpty()) {
+                            int code = "0123456789abcdefklmnor".indexOf(Character.toLowerCase(piece.charAt(0)));
+                            piece = piece.substring(1);
+                            if (code >= 0 && code < 16) {
+                                ink = OLD[code];
+                                look = 0;
+                            } else if (code == 21) {
+                                ink = usual;
+                                look = bits;
+                            } else if (code > 16) look |= code == 17 ? 1 : code == 18 ? 8 : code == 19 ? 4 : 2;
+                        }
+                        boolean first = true;
+                        for (String line : piece.split("\n", -1)) {
+                            if (!first && breaks[0] > 0) {
+                                breaks[0]--;
+                                room[0] = most;
+                                append(text, spans, last, "\n", ink, look);
+                            }
+                            first = false;
+                            line = line.replaceAll("\\p{Cntrl}", "");
+                            int count = Math.min(room[0], line.codePointCount(0, line.length()));
+                            if (count == 0) continue;
+                            room[0] -= count;
+                            if (ink != -1 && ink != 0xFFFFFF || look != 0) special[0] = true;
+                            append(text, spans, last, line.substring(0, line.offsetByCodePoints(0, count)), ink, look);
+                        }
+                    }
                 }
 
                 @Override

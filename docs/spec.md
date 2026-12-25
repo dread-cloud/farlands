@@ -54,7 +54,7 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
   Bubble columns don't rock boats, an animal's own effects (besides speed) aren't known to the game, and its health isn't
   shown. Oars don't move and horses don't rear.
 - Grass, leaves and water have the plains' colours everywhere.
-- Scoreboards and boss bars aren't shown. Words on signs show within 32 blocks, for the 60 nearest signs.
+- Words on signs show within 32 blocks, for the 60 nearest signs.
 - An item can get a new name, and a sign or book be written, once a minute, because Roblox
   allows players to write to others only that often outside its chat.
 - Shulker boxes, banners and signs are plain boxes, chest lids don't open, and mobs and players are boxes too.
@@ -75,8 +75,8 @@ corrected by the server or stuck, then what they'd miss every day, then looks.
 
 1. ~~**Moving.**~~ Done, except players made bigger or smaller by the server.
 2. ~~**Words in the world.**~~ Done: signs, writing on them and in books, maps, item frames.
-3. **On the screen.** Boss bars, scoreboards, the player list with its header and footer, progress in advancements,
-   the health of what they ride, air left under water, frozen hearts and the absorption ones.
+3. ~~**On the screen.**~~ Done: boss bars, scoreboards, teams' names, the player list, advancements, effects, armour,
+   air, cold, absorption and the health of what they ride. Texts that change are shown once a second.
 4. **Fighting.** Measure how it feels with the delay, then choose what to do about it: the charge after a swing,
    shields, bows and crossbows drawn as long as they should be, criticals and sweeps shown.
 5. **Things that happen.** Particles, explosions, fireworks, lightning, a block cracking as others break it, beacon beams,

@@ -65,7 +65,7 @@ return function(playerGui: any, wide: number, tall: number, top: number, behind:
 			table.insert(css, `display:flex;justify-content:{across};align-items:{down};font-family:"{g.Font.Name}",sans-serif;font-size:{if most then most.MaxTextSize else g.TextSize}px;line-height:1.15;color:{rgba(g.TextColor3, g.TextTransparency)}`)
 			if not g.TextWrapped then table.insert(css, "white-space:nowrap") end
 			if g.TextStrokeTransparency < 1 then table.insert(css, `text-shadow:0 0 2px rgba(0,0,0,{1 - g.TextStrokeTransparency}),0 0 2px rgba(0,0,0,{1 - g.TextStrokeTransparency})`) end
-			inner = `<span style="white-space:{if g.TextWrapped then "pre-wrap" else "pre"}">{(string.gsub(string.gsub(shown, "&", "&amp;"), "<", "&lt;"))}</span>`
+			inner = `<span style="white-space:{if g.TextWrapped then "pre-wrap" else "pre"}">{if not g:IsA("TextBox") and g.RichText then (string.gsub(shown, "<font color=\"(#%x+)\">", "<font color=%1>")) else (string.gsub(string.gsub(shown, "&", "&amp;"), "<", "&lt;"))}</span>`
 		elseif g:IsA("ImageLabel") then
 			local pixels, size = picture(g)
 			if pixels then

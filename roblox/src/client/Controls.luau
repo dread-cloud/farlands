@@ -2,9 +2,10 @@
 -- What the player's hands are doing, on any device, laid out like Minecraft Bedrock. Moving and looking
 -- around stay Roblox's own: its touch stick, its camera, its sensitivity settings.
 --   Keyboard: WASD, Space, Shift to sneak, Ctrl or double W to sprint, 1-9 or the wheel, Q to drop, F to swap hands, E for the bag,
---             T to say something, the wheel's button to take the same block. Space twice to fly, for those who may
+--             T to say something, Tab for who's playing, L for what they've achieved, the wheel's button to take the same block. Space twice to fly, for those who may
 --   Gamepad:  A jump, B or right stick click to sneak, left stick click to sprint, triggers to break and use,
---             bumpers for the hotbar, down on the D-pad to drop, up to say something, Y for the bag
+--             bumpers for the hotbar, down on the D-pad to drop, up to say something,
+--             left for who's playing, Y for the bag
 --   Touch:    tap to use or place (or hit), hold to break, drag to look, buttons to jump, sneak and open the bag
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
@@ -18,7 +19,7 @@ export type Does = {
 	attack: (Vector2?) -> boolean, -- the button went down, or a finger tapped here. True if there was someone to hit
 	use: (Vector2?) -> (), -- the same for using and placing
 	released: () -> (), -- the use button came up
-	slot: (number) -> (), turn: (number) -> (), drop: (boolean) -> (), swap: () -> (), bag: () -> (), talk: () -> (), copy: () -> (),
+	slot: (number) -> (), turn: (number) -> (), drop: (boolean) -> (), swap: () -> (), bag: () -> (), talk: () -> (), people: (number, boolean) -> (), copy: () -> (),
 }
 
 local Controls = {}
@@ -86,6 +87,8 @@ function Controls.bind(self: Controls)
 		elseif key == Enum.KeyCode.Q then does.drop(UserInputService:IsKeyDown(Enum.KeyCode.LeftControl))
 		elseif key == Enum.KeyCode.F then does.swap()
 		elseif key == Enum.KeyCode.T or key == Enum.KeyCode.DPadUp then does.talk()
+		elseif key == Enum.KeyCode.Tab or key == Enum.KeyCode.DPadLeft then does.people(1, true)
+		elseif key == Enum.KeyCode.L then does.people(2, true)
 		elseif input.UserInputType == Enum.UserInputType.MouseButton3 then does.copy()
 		elseif key == Enum.KeyCode.ButtonY then does.bag()
 		elseif key == Enum.KeyCode.DPadDown then does.drop(false)
@@ -93,6 +96,9 @@ function Controls.bind(self: Controls)
 		elseif key == Enum.KeyCode.ButtonL1 then does.turn(-1)
 		elseif key == Enum.KeyCode.ButtonL3 then self.sprinting = true
 		elseif key == Enum.KeyCode.ButtonR3 or key == Enum.KeyCode.ButtonB then self.sneaking = not self.sneaking end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.KeyCode == Enum.KeyCode.Tab then does.people(1, false) end
 	end)
 	UserInputService.InputChanged:Connect(function(input, used)
 		if not used and not self.busy and input.UserInputType == Enum.UserInputType.MouseWheel then does.turn(-math.sign(input.Position.Z)) end

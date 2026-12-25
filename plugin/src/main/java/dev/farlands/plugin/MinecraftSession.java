@@ -98,6 +98,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private final String id;
     private final LocalSession session;
     private final Windows windows;
+    private final Screen screen;
 
     // Session thread only.
     private final Creatures creatures;
@@ -161,7 +162,8 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         session.setFlag(MinecraftConstants.CLIENT_PORT, Bukkit.getPort());
         session.addListener(this);
         windows = new Windows(plugin.blocks(), host, id, this::send);
-        creatures = new Creatures(plugin.blocks(), host, id, this::riding, this::corrected);
+        screen = new Screen(plugin.blocks(), host, id, who.minecraftName(plugin.prefix()), this::renamed);
+        creatures = new Creatures(plugin.blocks(), host, id, this::riding, this::corrected, screen);
         this.viewDistance = viewDistance;
     }
 
@@ -210,6 +212,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         if (closed) return;
         riding(); // they may have put the stick away
         windows.flush();
+        screen.flush();
         showBar();
         boolean wings = windows.glides(), boots = windows.snowshoes();
         int rockets = creatures.rockets();
@@ -236,6 +239,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     /** @return whether it was a movement */
     private boolean play(JsonArray in) {
         switch (in.get(0).getAsString()) {
+            case "watch" -> screen.watch(in.get(1).getAsInt());
             case "move" -> {
                 if (waiting) return false;
                 x = in.get(1).getAsDouble();
@@ -469,6 +473,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     @Override
     public void packetReceived(Session s, Packet packet) {
         try {
+            screen.receive(packet);
             if (!windows.receive(packet) && !creatures.receive(packet)) receive(packet);
         } catch (RuntimeException e) {
             plugin.getLogger().log(Level.WARNING, "Couldn't handle " + packet.getClass().getSimpleName() + " for " + who.username(), e);
@@ -530,6 +535,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 for (Attribute a : p.getAttributes()) if (Creatures.is(a, AttributeType.Builtin.MOVEMENT_SPEED)) speed = Creatures.value(a, SPRINTING);
                 else {
                     String name = a.getType().getIdentifier().value();
+                    screen.attribute(name, Creatures.value(a, null));
                     Double usual = USUAL.get(name);
                     if (usual == null) continue;
                     double v = Math.round(Creatures.value(a, SPRINTING) * 1e5) / 1e5;
@@ -541,11 +547,13 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             case ClientboundUpdateMobEffectPacket p -> {
                 if (p.getEntityId() != entityId) return;
                 effects.put(p.getEffect(), p.getAmplifier() + 1);
+                screen.effect(new Screen.Given(p.getEffect(), p.getAmplifier() + 1, p.getDuration(), p.isAmbient(), p.isShowIcon()));
                 paced = true;
             }
             case ClientboundRemoveMobEffectPacket p -> {
                 if (p.getEntityId() != entityId) return;
                 effects.remove(p.getEffect());
+                screen.ended(p.getEffect());
                 paced = true;
             }
             case ClientboundSetExperiencePacket p -> {
@@ -594,6 +602,10 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         }
     }
 
+    private void renamed(java.util.Collection<String> who) {
+        creatures.renamed(who);
+    }
+
     private boolean steers(Creatures.Mount on) {
         return on.by() != null && (on.needs() == null || windows.holds(on.needs(), held));
     }
@@ -621,6 +633,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     /** What the server says about the player themselves. */
     private void own(ClientboundSetEntityDataPacket p) {
         for (EntityMetadata<?, ?> m : p.getMetadata()) {
+            screen.own(m.getId(), m.getValue());
             if (m.getId() == plugin.blocks().hands && m.getValue() instanceof Byte b) {
                 boolean now = (b & 1) != 0 && !windows.pokes(held), spins = (b & 4) != 0;
                 if (now != busy) paced = true;
@@ -664,7 +677,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     // ---- what's said ----
 
     private static String text(Component c) {
-        String s = c == null ? "" : PlainTextComponentSerializer.plainText().serialize(c).strip();
+        String s = c == null ? "" : PlainTextComponentSerializer.plainText().serialize(c).replaceAll("\u00a7.", "").strip();
         return s.length() > 400 ? s.substring(0, 400) : s;
     }
 
@@ -772,6 +785,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private void enter(PlayerSpawnInfo info) {
         host.forget(id);
         effects.clear();
+        screen.entered();
         attributes.clear();
         paced = true;
         plugin.chat().introduce(host);

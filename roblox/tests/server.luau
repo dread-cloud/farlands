@@ -345,6 +345,17 @@ do
 	check("then all of it, but nothing twice", count == 1 and told("Bob", "paints")[1] == 1 and told("Ann", "map") == nil, count)
 end
 
+answers = { { t = "side", p = "11", title = "badword", rows = { { "x badword", 0, 5 }, { "y", 0, "badword" } } }, { t = "bosses", p = "11", l = { { "badword", 0, 1, "red", 0 } } },
+	{ t = "list", p = "11", head = "badword", rows = { { "badword", 0, 5, 0, 7 }, { "z", 0, 5, 0 } }, of = 2 }, { t = "feats", p = "11", l = { { 1, "badword", "badword", { "stone", 1 }, 0, 0, 1 } } },
+	{ t = "toast", p = "11", title = "badword", kind = 0, i = { "stone", 1 } } }
+pass(1)
+do
+	local s, b, l, f = told("Ann", "side"), told("Ann", "bosses"), told("Ann", "list"), told("Ann", "feats")
+	check("what's around the edges is filtered", type(s.title) == "number" and type(s.rows[1][1]) == "number" and s.rows[1][3] == 5 and type(s.rows[2][3][1]) == "number" and type(b.l[1][1]) == "number")
+	check("the lists as well", type(l.head) == "number" and type(l.rows[1][1]) == "number" and l.rows[1][5] == 7 and l.rows[2][5] == nil and type(f.l[1][2]) == "number" and type(f.l[1][3]) == "number" and type(told("Ann", "toast").title) == "number")
+	for _, m in got.Ann do assert(m[1] ~= "word" or not string.find(m[2][2], "badword", 1, true), "unfiltered") end
+end
+
 ---------------------------------------------------------------- trouble, and leaving
 status = 500
 pass(3)

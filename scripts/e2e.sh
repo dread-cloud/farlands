@@ -1,7 +1,7 @@
 #!/bin/bash
 # scripts/e2e.sh <server folder>: the first milestone, for real. Starts the Paper server in that folder
 # (a flat, peaceful TEST world with paper.jar, an accepted eula.txt and online-mode=false; never a real
-# server, players get killed), has seven Roblox players play while a Java player watches, and checks both.
+# server, players get killed), has eight Roblox players play while a Java player watches, and checks both.
 # Needs Java 25 and lune (https://github.com/lune-org/lune) on the PATH.
 set -u
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,7 +29,7 @@ web=$(setting port)
 java -cp "$watcher" dev.farlands.plugin.JavaWatcher "$port" 130 > "$out/watcher.log" 2>&1 &
 watch=$!
 sleep 3
-# Seven Roblox servers with a player each, at the same time
+# Eight Roblox servers with a player each, at the same time
 play() {
     FARLANDS_PART=$1 timeout 100 lune run roblox/tests/play "http://127.0.0.1:${web:-8790}" "$(setting secret)" $((700000000 + $1)) 2>&1 | while IFS= read -r line; do
         case $line in "CONSOLE "*) echo "${line#CONSOLE }" >&3 ;; *) echo "$line" ;; esac
@@ -47,9 +47,11 @@ play 6 &
 sixth=$!
 play 7 &
 seventh=$!
+play 8 &
+eighth=$!
 play 2
-wait $first $third $fourth $fifth $sixth $seventh
-cat "$out/play1.log" "$out/play2.log" "$out/play3.log" "$out/play4.log" "$out/play5.log" "$out/play6.log" "$out/play7.log" | tee "$out/play.log"
+wait $first $third $fourth $fifth $sixth $seventh $eighth
+cat "$out/play1.log" "$out/play2.log" "$out/play3.log" "$out/play4.log" "$out/play5.log" "$out/play6.log" "$out/play7.log" "$out/play8.log" | tee "$out/play.log"
 
 failed=0
 check() { if grep -qE "$2" "$out/$3"; then echo "ok $1"; else echo "FAILED: $1"; failed=1; fi; }
@@ -60,6 +62,7 @@ check "both halves" '^RIDDEN 4' play.log
 check "and the gliding" '^GLIDED' play.log
 check "every way to move" '^MOVED' play.log
 check "signs, books and maps" '^WROTE' play.log
+check "boss bars, scoreboards, lists and health" '^SHOWN' play.log
 final=$(sed -n 's/^FINAL //p' "$out/play.log")
 check "the Java player saw them join" 'sees \+RobloxTester1' watcher.log
 spot() { sed -n "s/^$1 //p" "$out/play.log" | sed 's/[()]/\\&/g'; }

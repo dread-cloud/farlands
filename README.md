@@ -8,8 +8,8 @@ name, inventory and permissions, and Java players see them walk, build and break
 eat and use items, carry things around, open chests and furnaces, craft, trade, enchant, use every other
 workstation, read and write books and signs, look at maps, wear armour, ride whatever Minecraft lets you ride (boats, horses, camels, minecarts
 and more), glide with an elytra and boost it with rockets, press the buttons in plugins' menus, use commands, take damage and respawn. In creative mode they
-can fly and have the list of every item. Not there yet:
-scoreboards, boss bars and more: [the whole list](docs/spec.md#missing-for-parity).
+can fly and have the list of every item. They see
+boss bars, scoreboards, who's playing and their advancements. Not there yet: particles, shields and more: [the whole list](docs/spec.md#missing-for-parity).
 
 **How it looks and sounds is a placeholder.** Mobs and players are plain boxes, whatever they wear, unless
 you add shapes for private testing, and the few sounds are the ones that come with Roblox.

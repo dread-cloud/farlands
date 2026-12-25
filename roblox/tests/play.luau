@@ -17,7 +17,7 @@ local World = require("../src/shared/World")
 
 local url, secret = process.args[1], process.args[2]
 local first, count, seconds = tonumber(process.args[3] or 700000001) :: number, tonumber(process.args[4] or 1) :: number, tonumber(process.args[5] or 0) :: number
-local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move. 7: signs, books, maps and frames
+local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat. 3 and 4: riding. 5: gliding. 6: the other ways to move. 7: signs, books, maps and frames. 8: what's around the edges of the screen
 local SERVER = `lune-test-{os.time()}-{math.random(1e6, 9e6)}`
 local bytesIn, requests, slowest = 0, 0, 0
 
@@ -140,6 +140,8 @@ local replicator = Replicator.new(function(id, kind, payload)
 			c.drawn += 1
 			c.map = Inflate(payload.d, payload.at[3] * payload.at[4])
 		else c.icons = payload.c end
+	elseif kind == "body" or kind == "bosses" or kind == "side" or kind == "effects" or kind == "list" or kind == "feats" then c[kind] = payload
+	elseif kind == "toast" then table.insert(c.toasts, payload)
 	elseif kind == "despawn" then c.gone[payload] = true
 	elseif kind == "time" then c.time = payload.time
 	elseif kind == "commands" then c.commands = payload.list
@@ -152,7 +154,7 @@ for i = 1, count do
 	clients[id] = {
 		id = id, name = if count == 1 then `RobloxTester{part}` else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
 		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, bag = Bag.new(), recipes = Recipes.new(), windows = 0,
-		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0, glides = 0, refused = 0, signs = {}, drawn = 0,
+		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false, sneak = false, left_ = 0, fixed = 0, leaps = 0, glides = 0, refused = 0, signs = {}, drawn = 0, toasts = {},
 	}
 end
 
@@ -439,6 +441,109 @@ elseif count == 1 then
 	wait("which they turn", 4, function() return me.looks[hangs :: number].r == 2 end)
 	console(`kill @e[type=item_frame,distance=..60,x={ox},y=-60,z=6]`)
 	print("WROTE")
+	elseif part == 8 then
+	-- Around the edges of the screen
+	local json = function(v: any): string return serde.encode("json", v) end
+	console("clear " .. mc)
+	console(`effect clear {mc}`)
+	console(`bossbar remove farlands:t`)
+	for _, o in { "fl_side", "fl_list", "fl_below" } do console(`scoreboard objectives remove {o}`) end
+	console("team remove fl_red")
+	console(`advancement revoke {mc} everything`)
+	wait("starts with nothing", 4, function() return me.bosses and #me.bosses.l == 0 and me.side and not me.side.rows and me.effects and #me.effects.l == 0 and me.body and not me.body.armor end)
+
+	console(`bossbar add farlands:t \{text:"Big one",color:"gold"\}`)
+	console("bossbar set farlands:t color purple")
+	console("bossbar set farlands:t style notched_10")
+	console("bossbar set farlands:t value 25")
+	console(`bossbar set farlands:t players {mc}`)
+	wait("a boss bar", 4, function() return #me.bosses.l == 1 end)
+	assert(json(me.bosses.l[1]) == '["Big one",[7,16755200,0],0.25,"purple",10]', json(me.bosses.l[1]))
+	console("bossbar set farlands:t value 50")
+	wait("which goes up", 4, function() return me.bosses.l[1][3] == 0.5 end)
+	console("bossbar remove farlands:t")
+	wait("and away", 4, function() return #me.bosses.l == 0 end)
+
+	console(`scoreboard objectives add fl_side dummy \{text:"Top",bold:true\}`)
+	console("scoreboard objectives setdisplay sidebar fl_side")
+	console(`scoreboard players set {mc} fl_side 3`)
+	console("scoreboard players set Other fl_side 7")
+	console("scoreboard players set #hidden fl_side 9")
+	wait("a scoreboard", 5, function() return me.side.rows and #me.side.rows == 2 end)
+	assert(me.side.title == "Top" and me.side.s[3] == 1 and me.side.rows[1][1] == "Other" and me.side.rows[1][3] == 7 and me.side.rows[2][1] == mc, json(me.side))
+	console("team add fl_red")
+	console("team modify fl_red color red")
+	console(`team modify fl_red prefix \{text:"[A] ",color:"blue"\}`)
+	console("team modify fl_red nametagVisibility hideForOtherTeams")
+	console(`team join fl_red {mc}`)
+	wait("with a team's colours", 5, function() return me.side.rows[2][1] == "[A] " .. mc end)
+	assert(me.side.rows[2][2][2] == 0x5555FF and me.side.rows[2][2][5] == 0xFF5555, json(me.side))
+	wait("knows their team", 4, function() return me.body.team == "fl_red" end)
+	console(`scoreboard players display numberformat {mc} fl_side fixed "gold"`)
+	console(`scoreboard players display name {mc} fl_side "Someone"`)
+	wait("a text for a score", 5, function() return me.side.rows[2][3] == "gold" and me.side.rows[2][1] == "[A] Someone" end)
+	console(`summon pig {ox + 3} -60 3 \{CustomName:"Bacon",Tags:["fl"]\}`)
+	console("team join fl_red @e[tag=fl]")
+	wait("a pig's name in those colours", 5, function()
+		for id, l in me.looks do if l.n == "[A] Bacon" and l.y and l.q and l.q[1] == 2 and l.q[2] == "fl_red" and not me.gone[id] then return true end end
+		return false
+	end)
+	console("kill @e[tag=fl]")
+
+	console("scoreboard objectives add fl_list dummy")
+	console("scoreboard objectives setdisplay list fl_list")
+	console(`scoreboard players set {mc} fl_list 12`)
+	task.wait(1.2)
+	assert(not me.list, "nobody asked for that yet")
+	push(me, { "watch", 1 })
+	wait("who's playing", 4, function() return me.list and me.list.rows[1][5] == 12 or me.list and #me.list.rows > 1 end)
+	local mine = nil
+	for _, r in me.list.rows do if string.find(r[1], mc, 1, true) then mine = r end end
+	assert(mine and mine[1] == "[A] " .. mc and mine[3] >= 1 and mine[4] == 0 and mine[5] == 12 and me.list.of == #me.list.rows, json(me.list))
+	push(me, { "watch", 2 })
+	wait("what they've achieved", 5, function() return me.feats end)
+	console(`advancement grant {mc} only minecraft:story/root`)
+	console(`advancement grant {mc} only minecraft:story/mine_stone`)
+	wait("a new one", 5, function() return #me.toasts >= 1 end)
+	assert(me.toasts[#me.toasts].title == "Stone Age" and me.toasts[#me.toasts].i[1] == "wooden_pickaxe" and me.toasts[#me.toasts].i[2] == 0, json(me.toasts))
+	wait("which is in the list", 5, function()
+		for _, f in me.feats.l do if f[2] == "Stone Age" and f[3] == "Mine Stone with your new Pickaxe" and f[6] == 1 and f[7] == 1 and f[1] == me.feats.l[1][1] then return true end end
+		return false
+	end)
+	push(me, { "watch", 0 })
+
+	console(`effect give {mc} minecraft:absorption 60 1`)
+	wait("extra health", 4, function() return me.body.extra == 8 end)
+	assert(me.effects.l[1][1] == "absorption" and me.effects.l[1][2] == 2 and me.effects.l[1][3] >= 58 and me.effects.l[1][4] == 0, json(me.effects))
+	console(`effect give {mc} minecraft:wither infinite 0`)
+	wait("something bad", 4, function() return me.body.how == "wither" and #me.effects.l == 2 end)
+	for _, e in me.effects.l do assert(e[1] ~= "wither" or e[3] == -1 and e[4] == 1, json(me.effects)) end
+	console(`effect clear {mc}`)
+	wait("all over", 4, function() return #me.effects.l == 0 and not me.body.how and not me.body.extra end)
+	console(`attribute {mc} minecraft:max_health base set 30`)
+	wait("more hearts", 4, function() return me.body.most == 30 end)
+	console(`attribute {mc} minecraft:max_health base set 20`)
+	console(`item replace entity {mc} armor.chest with diamond_chestplate`)
+	wait("armour", 4, function() return me.body.armor == 8 end)
+	console(`fill {ox - 1} -60 2 {ox + 1} -57 4 water`)
+	go(0.5, -60, 3.5)
+	wait("runs out of air", 8, function() return me.body.air and me.body.air < 0.9 end)
+	console(`fill {ox - 1} -60 2 {ox + 1} -57 4 powder_snow replace water`)
+	wait("gets cold", 6, function() return me.body.cold end)
+	console(`fill {ox - 1} -60 2 {ox + 1} -57 4 air`)
+	wait("and breathes again", 6, function() return not me.body.air end)
+	console(`summon horse {ox + 2} -60 5 \{Tame:1b,NoAI:1b,Tags:["fl"],equipment:\{saddle:\{id:"saddle"\}\}\}`)
+	console(`ride {mc} mount @e[tag=fl,limit=1]`)
+	wait("on a horse", 5, function() return me.mount and me.mount.health and me.mount.health > 10 and me.mount.most >= me.mount.health end)
+	local was = me.mount.health
+	console("damage @e[tag=fl,limit=1] 4")
+	wait("whose health they see", 4, function() return me.mount and me.mount.health == was - 4 end)
+	console(`ride {mc} dismount`)
+	console("kill @e[tag=fl]")
+	for _, o in { "fl_side", "fl_list" } do console(`scoreboard objectives remove {o}`) end
+	console("team remove fl_red")
+	wait("the board is gone", 5, function() return not me.side.rows and not me.body.team end)
+	print("SHOWN")
 	elseif part == 6 then
 	-- All the ways to move
 	console("clear " .. mc)

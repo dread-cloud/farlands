@@ -352,7 +352,7 @@ local function run(module: any): any
 		if class == "ScreenGui" then i.AbsoluteSize, i.AbsolutePosition = screenSize - Vector2.new(0, TOP), Vector2.zero end
 		return i
 	end }
-	if module.Name == "IconSheet" then -- Lune forgets the object when it's read back from a label, so number them
+	if module.Name == "IconSheet" or module.Name == "Maps" then -- Lune forgets the object when it's read back from a label, so number them
 		mine.Content = { none = roblox.Content.none, fromObject = function(image: any): any
 			for n, s in sizes do if s[1] == image then return roblox.Content.fromUri(`picture {n}`) end end
 			error("that isn't a picture")
@@ -1488,6 +1488,95 @@ shoot("map")
 tell({ "items", { w = 0, set = { { 40 } } } }, { "despawn", 95 })
 frames(10)
 check("and gone with it", not screen("FarlandsHud").HeldMap.Visible and #boards() == 0)
+
+-- Around the edges of the screen
+tell({ "bosses", { l = { { 300, { 3, 0xFFAA00, 1, 5, -1, 0 }, 0.4, "purple", 10 }, { 301, 0, 1, "red", 0 } }, words = { 300, 301 } } }, { "word", { 301, "Raid" } })
+frames(10)
+local bars = screen("FarlandsBoards").Bosses
+check("a boss bar waits for its name", #bars:GetChildren() == 0)
+tell({ "word", { 300, "The boss" } })
+frames(10)
+check("then shows it", #bars:GetChildren() == 4 and text('<b><font color="#FFAA00">The</font></b> bos') and text("Raid"))
+tell({ "side", { title = 302, rows = { { 303, 0, 12 }, { 304, 0, { 305 } }, { 306, { 5, 0x55FF55, 0 }, 3 } }, words = { 302, 303, 304, 305, 306 } } })
+for i, t in { "Farlands", "Kills", "Rank", "Gold", "Alive" } do tell({ "word", { 301 + i, t } }) end
+frames(10)
+check("a scoreboard", text("Farlands") and text("Kills") and text("12") and text("Gold") and text('<font color="#55FF55">Alive</font>'))
+tell({ "effects", { l = { { "speed", 2, 90, 0 }, { "fire_resistance", 1, -1, 0 }, { "poison", 1, 8, 1 } } } })
+tell({ "body", { most = 24, extra = 4, armor = 15, air = 0.6, how = "poison", cold = 0.5 } }, { "health", { health = 14, food = 17 } })
+frames(10)
+check("effects, and for how long", text("Speed II  1:") and text("Fire resistance") and text("Poison  0:0"))
+local hudBar = screen("FarlandsHud").Quick
+check("health with some on top", text("14 +4"))
+tell({ "toast", { title = 307, kind = 2, i = { "diamond_sword", 0 } } }, { "word", { 307, "Monster Hunter" } })
+frames(10)
+check("a card for something new", text("Challenge done!") and text("Monster Hunter"))
+shoot("edges")
+tell({ "ride", { e = 95, k = "horse", seat = { 0, 1, 0 }, wide = 1.4, tall = 1.6, health = 12, most = 24 } })
+frames(4)
+check("what they ride counts, not food", text("12") and not text("17"))
+tell({ "ride", {} })
+frames(4)
+check("until they're off", text("17"))
+tell({ "bosses", { l = {} } }, { "side", {} }, { "effects", { l = {} } }, { "body", {} }, { "health", { health = 20, food = 20 } })
+frames(10)
+check("and all of it goes away", #bars:GetChildren() == 0 and #screen("FarlandsBoards").Side:GetChildren() == 0 and not text("Speed II") and not text("+4"))
+
+-- Who's playing, and what they've done
+all("watch")
+key(Enum.KeyCode.Tab)
+frames(20)
+check("Tab asks who's playing", sentNow("watch") == "watch 1" and screen("FarlandsPeople").Enabled and text("One moment"))
+local rows = {}
+for i = 1, 25 do
+	tell({ "word", { 400 + i, "Player" .. i } })
+	table.insert(rows, { 400 + i, if i == 2 then { 7, 0xFF5555, 0 } else 0, if i == 3 then 1 else 5, if i == 4 then 1 else 0, if i < 6 then i * 3 else nil })
+end
+tell({ "word", { 399, "Welcome\nto the server" } }, { "list", { head = 399, rows = rows, of = 25 } })
+frames(20)
+check("and shows them", text("Player1") and text("Player25") and text("25 online") and text("to the server") and text('<font color="#FF5555">Player2</font>'))
+shoot("players")
+signalOf(input, "InputEnded"):Fire({ KeyCode = Enum.KeyCode.Tab, UserInputType = Enum.UserInputType.Keyboard }, false)
+frames(6)
+check("until it's let go", not screen("FarlandsPeople").Enabled and sentNow("watch") == "watch 0")
+key(Enum.KeyCode.L)
+frames(6)
+check("L asks what they've achieved", sentNow("watch") == "watch 2")
+local done = { { 1, 431, 432, { "grass_block", 0 }, 0, 1, 1 } }
+for i, t in { "Minecraft", "The heart of the game", "Stone Age", "Mine stone with your new pickaxe", "Adventuring Time", "Discover every biome", "Adventure", "Go outside" } do tell({ "word", { 430 + i, t } }) end
+table.insert(done, { 1, 433, 434, { "wooden_pickaxe", 0 }, 0, 1, 1 })
+table.insert(done, { 1, 435, 436, { "diamond_boots", 0 }, 2, 12, 53 })
+table.insert(done, { 2, 437, 438, { "map", 0 }, 0, 0, 1 })
+tell({ "feats", { l = done } })
+frames(20)
+check("by group, with how far they are", text("Stone Age") and text("12/53") and text("2 of 3 done") and text("Adventure") and not text("Go outside"))
+shoot("progress")
+for _, d in screen("FarlandsPeople").Panel:GetChildren() do if d:IsA("TextButton") and d.Text == "Adventure" then signalOf(d, "Activated"):Fire() break end end
+frames(20)
+check("the other group", text("Go outside") and not text("Stone Age"))
+for _, d in screen("FarlandsPeople").Panel:GetChildren() do if d:IsA("TextButton") and d.Text == "Players" then signalOf(d, "Activated"):Fire() break end end
+frames(20)
+check("and over to the players", text("Player7") and sentNow("watch") == "watch 1")
+key(Enum.KeyCode.E)
+frames(6)
+check("E closes it, and opens nothing", not screen("FarlandsPeople").Enabled and not windowNow().Enabled and sentNow("watch") == "watch 0")
+
+-- Names as teams make them
+tell({ "body", { team = "blue" } }, { "spawn", { e = 97, k = "player", n = 440, at = { 11, 1, 11, 0, 0 }, wide = 0.6, tall = 1.8 } }, { "word", { 440, "Bob" } }, { "word", { 441, "[A] Bob" } }, { "word", { 442, "kills" } })
+frames(6)
+local function tag(): any
+	for _, d in folder:GetDescendants() do if d:IsA("TextLabel") and string.find(d.Text, "Bob", 1, true) then return d end end
+	return nil
+end
+check("a player's name", tag() and tag().Text == "Bob")
+tell({ "look", { e = 97, l = { n = 441, y = { 4, 0x5555FF, 0, 3, 0xFF5555, 0 }, m = { 5, 442 }, q = { 2, "red" } } } })
+frames(6)
+check("in a team's colours, with a score", tag().Text == '<font color="#5555FF">[A] </font><font color="#FF5555">Bob</font>\n5 kills', tag().Text)
+check("which the others can't see", not tag().Visible)
+tell({ "body", { team = "red" } })
+frames(6)
+check("but their own team can", tag().Visible)
+tell({ "body", {} }, { "despawn", 97 })
+frames(6)
 
 -- Gliding
 stick = Vector3.zero

@@ -30,6 +30,7 @@
 | `["ride",x,y,z,facing,yaw,pitch,flags]` | Instead of `move` while on something. Where it is and faces, and where the player looks. Flags: 1 it's on the ground, 256 the player steers it, and what they press: 2 sneak (gets off), 4 sprint, 8 jump, 16 forward, 32 back, 64 left, 128 right. If they don't steer, x, y, z are the player's own |
 | `["leap",power]` | Let go of the jump button on a horse, camel or nautilus, 0 to 100 |
 | `["inside"]` | Open the bags of what they ride |
+| `["watch",what]` | Has the list of players (1) or advancements (2) open, or neither (0). They're only sent while they are |
 | `["glide",n]` | Spread an elytra. `n` counts how often they did |
 | `["use",x,y,z,face,cx,cy,cz]` | Right-click a block; `cx,cy,cz` (0 to 1) is where on it |
 | `["dig",x,y,z,face]`, `["undig"]` | Start and stop breaking. The plugin finishes it when the time is up |
@@ -83,17 +84,24 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
 | `spawn` `w,e,k,n?,u?,x?,wide,tall,at` | `x`: it pushes others away, 2 only from above. Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch; the yaw is its head's, if it has one. `u`: the Roblox user, if it's one |
-| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims 4 sits 5 glides, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `r` how far what's in a frame is turned, 0 to 7, `i` the item it is: `[name,block,map?]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
+| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, or how its team writes it, `y` the colours in that, `m` what's under it: `[score,what it counts]`, `q` who sees it: `[1 nobody 2 only the team 3 only others,team]`, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims 4 sits 5 glides, `b` baby, `s` how many times its usual size, `c` wool or collar colour, `z` shorn (a snow golem: without its pumpkin), `a` about to attack, `k` which kind of its sort: words like Minecraft's own names, `["warm"]` for a cow, `["desert","farmer","gold"]` for a villager, `["steve","wide"]` for a player, `o` what it rides and where on it: `[entity,x,y,z]`, its feet from the other's when that faces +z; riders get no `move` of their own while that goes, `r` how far what's in a frame is turned, 0 to 7, `i` the item it is: `[name,block,map?]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
 | `act` `e,a` | It swung its arm (1), got hurt (2) or died (3) |
 | `sound` `w,n,at,v,r` | Minecraft's name for a sound, where, how loud, how high |
 | `move` `e,at` and `despawn` `e` | |
 | `world` `p,w,e,mode` | Which world the player is in, their own entity id, game mode. Forget everything from before |
 | `teleport` `p,id,at` | Put the player here, then confirm |
-| `ride` `p,e,k,seat,wide,tall,at,by?,...` | The player sits on entity `e`, or without `e` on nothing any more. `seat`: their feet from its, when it faces +z. `by`: how they steer it (`boat`, `horse`, `camel`, `pig`, `strider`, `nautilus`, `ghast`); without it, it goes by itself. For animals also `speed`, `jump` and `step`, `boost` `[how often spurred on,ticks]`, `sits` (a camel lying down), `cold` (a strider out of lava). `bag`: it has a window of its own. `at` counts when they start steering |
+| `ride` `p,e,k,seat,wide,tall,at,by?,...` | The player sits on entity `e`, or without `e` on nothing any more. `seat`: their feet from its, when it faces +z. `by`: how they steer it (`boat`, `horse`, `camel`, `pig`, `strider`, `nautilus`, `ghast`); without it, it goes by itself. For animals also `speed`, `jump` and `step`, `boost` `[how often spurred on,ticks]`, `sits` (a camel lying down), `cold` (a strider out of lava), `health` and the `most` it can have. `bag`: it has a window of its own. `at` counts when they start steering |
 | `vehicle` `p,id,at` | The server put what they steer here. Confirm it like a `teleport` |
 | `time` `p,time` | Time of day, 0 to 23999. Keep your own clock going from there |
 | `push` `p,v,more?` | New velocity, blocks per 1/20 s. `more`: on top of what they have |
 | `health` `p,health,food` | |
+| `body` `p,...` | How they're doing, leaving out what's as usual: `most` health they can have (20), `extra` on top of it, `armor`, `air` left and how `cold` they are (0 to 1), `how` they suffer (`poison`, `wither`, `frozen`), `sick` with hunger, which `team` they're in |
+| `effects` `p,l` | What they're under, each `[name,level,seconds or -1,1 if it's bad]` |
+| `bosses` `p,l,sky?` | Boss bars, each `[text,colours or 0,how full,colour,notches]`. `sky`: 1 darkens it, 2 brings fog |
+| `side` `p,title?,s,rows` | The scoreboard at the side; nothing in it if there's none. Rows are `[text,colours or 0,score]`, a score is a number or a text |
+| `list` `p,head,hs,foot,fs,rows,of` | Who's playing: `[name,colours or 0,connection 0-5,1 if a spectator,score?]`, the text above and below, and how many there are |
+| `feats` `p,l` | Advancements: `[group,title,what to do,[item,block],0 task 1 goal 2 challenge,how many done,of how many]` |
+| `toast` `p,title,kind,i` | They've just done one |
 | `items` `p,w,set,all?` | What's in the slots that changed: `[slot,name,count,block,held,more?]`, or `[slot]` for empty. `w` is the window that was open. `block` is 0 if it isn't one, `held` is 1 if it's used by holding the button. `more`: `n` own name, `l` lines under it, `e` enchantments, `d` % it has left, `m` how many stack if not 64. `all`: forget everything from before |
 | `window` `p,id,kind,size,title?,menu?` | Opens; only `id` 0 means it closed. `title` is only sent if it isn't Minecraft's own. `mount`: what an animal wears (saddle, armour), then its bags. `menu`: made by a plugin, so its items are buttons |
 | `progress` `p,id,values` | Ten numbers of the open window, such as a furnace's fire and cooking time. A beacon's: its levels, then the two powers as in the input |

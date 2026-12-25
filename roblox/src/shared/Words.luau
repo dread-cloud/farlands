@@ -8,8 +8,9 @@ Words.MOST = 20000
 Words.BRIEF = 2000 -- of those that aren't there for long, such as a line that counts down
 local TEXTS: { [string]: { string } } = {
 	window = { "title" }, left = { "reason" }, spawn = { "n" }, book = { "text", "title", "by" }, system = { "text" }, bar = { "text" }, title = { "title", "sub" }, said = { "from" }, chat = { "from", "text" }, write = { "text" },
+	side = { "title" }, toast = { "title" }, list = { "head", "foot" },
 }
-local BRIEF: { [string]: boolean } = { left = true, system = true, bar = true, title = true, chat = true, write = true, draft = true }
+local BRIEF: { [string]: boolean } = { left = true, system = true, bar = true, title = true, chat = true, write = true, draft = true, side = true, bosses = true }
 
 -- `filter` may wait, and gives nil if it couldn't. `ready` is told when a text is through.
 function Words.new(filter: (string) -> string?, ready: (number, string) -> (), spawn: (() -> ()) -> ())
@@ -66,6 +67,9 @@ function Words.hide(self: Words, e: any)
 		table.insert(used, n)
 		return n
 	end
+	local function score(s: any): any -- a number stays that; a text is in a list, so that the two can't be mixed up
+		return if type(s) == "string" then { id(s) } else s
+	end
 	local function item(more: any) -- what's special about an item
 		if not more then return end
 		if more.n then more.n = id(more.n) end
@@ -91,8 +95,19 @@ function Words.hide(self: Words, e: any)
 		for _, icon in e.c do
 			if icon[5] then icon[5] = id(icon[5]) end
 		end
-	elseif e.t == "look" and e.l.n then
-		e.l.n = id(e.l.n)
+	elseif e.t == "look" then
+		if e.l.n then e.l.n = id(e.l.n) end
+		if e.l.m then e.l.m = { score(e.l.m[1]), id(e.l.m[2]) } end
+	elseif e.t == "bosses" then
+		for _, b in e.l do b[1] = id(b[1]) end
+	elseif e.t == "side" or e.t == "list" then
+		for _, row in e.rows or {} do
+			row[1] = id(row[1])
+			local last = if e.t == "side" then 3 else 5
+			row[last] = score(row[last])
+		end
+	elseif e.t == "feats" then
+		for _, f in e.l do f[2], f[3] = id(f[2]), id(f[3]) end
 	elseif e.t == "items" then
 		for _, one in e.set do item(one[6]) end
 	elseif e.t == "phrases" then

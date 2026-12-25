@@ -21,7 +21,7 @@ local player = Players.LocalPlayer :: Player
 
 -- onButton: the button on the message screen
 function Hud.new(controls: Controls.Controls, onButton: () -> ())
-	for _, kind in { Enum.CoreGuiType.Backpack, Enum.CoreGuiType.Health, Enum.CoreGuiType.EmotesMenu } do
+	for _, kind in { Enum.CoreGuiType.Backpack, Enum.CoreGuiType.Health, Enum.CoreGuiType.EmotesMenu, Enum.CoreGuiType.PlayerList } do
 		StarterGui:SetCoreGuiEnabled(kind, false)
 	end
 	task.spawn(function() -- Roblox's own "Reset Character" means nothing here
@@ -71,7 +71,14 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 		local fill = make("Frame", back, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = colour, BorderSizePixel = 0 })
 		make("UICorner", fill, { CornerRadius = UDim.new(0.5, 0) })
 		local text = make("TextLabel", back, { Position = UDim2.fromOffset(tall * 0.5, 0), Size = UDim2.new(1, -tall, 1, 0), BackgroundTransparency = 1, Font = Theme.bold, TextSize = tall * 0.85, TextColor3 = Theme.text, TextStrokeTransparency = 0.6, Text = "", TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 2 })
-		return { fill = fill, text = text }
+		-- More on top of what's usual, and a thin line above for something that belongs with it
+		local more = make("Frame", back, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.extra, BorderSizePixel = 0, Visible = false })
+		make("UICorner", more, { CornerRadius = UDim.new(0.5, 0) })
+		local thin = make("Frame", back, { Position = UDim2.fromOffset(0, -9), Size = UDim2.new(1, 0, 0, 5), BackgroundColor3 = Theme.panel, BackgroundTransparency = Theme.hudClear, BorderSizePixel = 0, Visible = false })
+		make("UICorner", thin, { CornerRadius = UDim.new(0.5, 0) })
+		local line = make("Frame", thin, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = if x == 0 then Theme.armor else Theme.air, BorderSizePixel = 0 })
+		make("UICorner", line, { CornerRadius = UDim.new(0.5, 0) })
+		return { back = back, fill = fill, text = text, more = more, thin = thin, line = line }
 	end
 	local health, food = meter(0, Theme.health), meter(long / 2 + 4, Theme.food)
 	local xp = make("Frame", bar, { Name = "Level", Position = UDim2.fromOffset(0, -5), Size = UDim2.fromOffset(long, 3), BackgroundColor3 = Theme.panel, BackgroundTransparency = Theme.hudClear, BorderSizePixel = 0 })
@@ -111,6 +118,9 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	local talkButton = button(UDim2.new(1, -28, 1, -164), 40, "Say")
 	talkButton.TextSize = 14
 	talkButton.Activated:Connect(function() controls.does.talk() end)
+	local whoButton = button(UDim2.new(1, -28, 1, -210), 40, "Who")
+	whoButton.TextSize = 14
+	whoButton.Activated:Connect(function() controls.does.people(1, true) end)
 	local function device()
 		local touch = controls:device() == "touch"
 		buttons.Visible = touch
@@ -135,6 +145,7 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	local map = make("Frame", gui, { Name = "HeldMap", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -16), Size = UDim2.fromOffset(math.min(260, screen.Y * 0.38), math.min(260, screen.Y * 0.38)), BackgroundTransparency = 1, Visible = false })
 	make("UIStroke", map, { Color = Theme.panel, Thickness = 6 })
 	local hurt = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.bad, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 0 })
+	local frost = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.sick.frozen, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 0 })
 	local cover = make("Frame", whole, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.dim, BackgroundTransparency = 0.25, BorderSizePixel = 0, Visible = false, Active = true, ZIndex = 5 })
 	local message = make("TextLabel", cover, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.new(0.8, 0, 0, 80), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 26, TextWrapped = true, TextColor3 = Theme.text, Text = "", ZIndex = 5 })
 	-- Modal frees the mouse while this button is showing
@@ -143,8 +154,8 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	answer.Activated:Connect(onButton)
 	local note = make("TextLabel", gui, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(0.8, 0, 0, 26), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 19, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
 	return setmetatable({
-		map = map, hung = nil :: any, screen = screen, xp = xpFill, level = level, title = title, sub = sub, line = line, titled = 0, lined = 0,
-		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, hurt = hurt, sneak = sneak,
+		map = map, hung = nil :: any, now = { health = 20, food = 20 }, doing = {} :: any, riding = nil :: { number }?, screen = screen, xp = xpFill, level = level, title = title, sub = sub, line = line, titled = 0, lined = 0,
+		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, hurt = hurt, frost = frost, sneak = sneak,
 		cover = cover, message = message, button = answer, note = note, noted = 0, named = 0, itemName = "", before = 20,
 	}, Hud)
 end
@@ -168,11 +179,42 @@ function Hud.quick(self: Hud, items: (number) -> { any }?, selected: number, ico
 	end)
 end
 
+local function show(self: Hud)
+	local b, now, ride = self.doing, self.now, self.riding
+	local extra = b.extra or 0
+	local most = math.max(b.most or 20, now.health)
+	local h, f = self.health, self.food
+	local part = math.clamp(now.health / (most + extra), 0, 1)
+	h.fill.Size = UDim2.fromScale(part, 1)
+	h.fill.BackgroundColor3 = Theme.sick[b.how or ""] or Theme.health
+	h.more.Visible = extra > 0
+	h.more.Position, h.more.Size = UDim2.fromScale(part, 0), UDim2.fromScale(extra / (most + extra), 1)
+	h.text.Text = tostring(math.ceil(now.health)) .. (if extra > 0 then ` +{extra}` else "")
+	h.thin.Visible = b.armor ~= nil
+	h.line.Size = UDim2.fromScale(math.clamp((b.armor or 0) / 20, 0, 1), 1)
+	-- What they ride matters more than food, as long as they're on it
+	f.fill.BackgroundColor3 = if ride then Theme.mount elseif b.sick then Theme.sick.hunger else Theme.food
+	f.fill.Size = UDim2.fromScale(math.clamp(if ride then ride[1] / ride[2] else now.food / 20, 0, 1), 1)
+	f.text.Text = tostring(math.ceil(if ride then ride[1] else now.food))
+	f.thin.Visible = b.air ~= nil
+	f.line.Size = UDim2.fromScale(math.clamp(b.air or 1, 0, 1), 1)
+	self.frost.BackgroundTransparency = 1 - (b.cold or 0) * 0.35
+end
+
+-- Armour, air and the like: see `body` in docs/protocol.md
+function Hud.body(self: Hud, b: any)
+	self.doing = b
+	show(self)
+end
+
+function Hud.rides(self: Hud, health: number?, most: number?)
+	self.riding = if health and most and most > 0 then { health, most } else nil
+	show(self)
+end
+
 function Hud.vitals(self: Hud, health: number, food: number)
-	for _, m in { { self.health, health }, { self.food, food } } :: { any } do
-		m[1].fill.Size = UDim2.fromScale(math.clamp(m[2] / 20, 0, 1), 1)
-		m[1].text.Text = tostring(math.ceil(m[2]))
-	end
+	self.now = { health = health, food = food }
+	show(self)
 	if health < self.before then
 		self.hurt.BackgroundTransparency = 0.65
 		TweenService:Create(self.hurt, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()

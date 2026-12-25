@@ -9,6 +9,7 @@ type Chunk = { x: number, z: number, sections: { any }, floor: number, changes: 
 type Viewer = { world: string, x: number, y: number, z: number, chunks: { [string]: number }, looks: number } -- the lowest section sent of each
 type Send = (player: string, kind: string, payload: any) -> ()
 
+local LOOKS: { [string]: boolean } = { items = true, feats = true, toast = true, choices = true } -- messages with things in them that may be blocks nobody has seen yet
 local Replicator = {}
 Replicator.__index = Replicator
 
@@ -180,6 +181,8 @@ function Replicator.event(self: Replicator, e: any)
 		self.send(e.p, t, e)
 		if e.creative then Replicator.supply(self, e.p, self.stocked[e.p] or 0) end
 	elseif e.p then
+		local v = self.viewers[e.p]
+		if v and LOOKS[t] then self:catchUp(e.p, v) end
 		if t == "teleport" then self:moved(e.p, e.at[1], e.at[2], e.at[3]) end
 		self.send(e.p, t, e)
 	end

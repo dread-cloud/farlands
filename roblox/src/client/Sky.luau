@@ -4,7 +4,10 @@ local Lighting = game:GetService("Lighting")
 local STUDS = require(script.Parent.Renderer).STUDS
 
 local Sky = {}
+local chunks = 4
 local told, toldAt, place = 6000, os.clock(), "minecraft:overworld"
+
+local gloomy = 0
 
 local function mix(a: Color3, b: Color3, part: number): Color3
 	return a:Lerp(b, part)
@@ -17,13 +20,22 @@ function Sky.time(ticks: number)
 	Sky.step()
 end
 
+-- A boss can darken the sky (1) and fill the world with fog (2)
+function Sky.gloom(how: number)
+	if how == gloomy then return end
+	gloomy = how
+	Sky.reach(chunks)
+	Sky.step()
+end
+
 function Sky.world(name: string)
 	place = name
 	Sky.step()
 end
 
-function Sky.reach(chunks: number)
-	Lighting.FogEnd = (chunks * 16 + 4) * STUDS
+function Sky.reach(far: number)
+	chunks = far
+	Lighting.FogEnd = (if gloomy >= 2 then math.min(chunks * 16, 48) else chunks * 16 + 4) * STUDS
 	Lighting.FogStart = Lighting.FogEnd * 0.6
 end
 
@@ -38,7 +50,7 @@ function Sky.step()
 		return
 	end
 	local ticks = (told + (os.clock() - toldAt) * 20) % 24000
-	local light = math.clamp(math.cos((ticks / 24000 - 0.25) * 2 * math.pi) * 2 + 0.5, 0, 1)
+	local light = math.clamp(math.cos((ticks / 24000 - 0.25) * 2 * math.pi) * 2 + 0.5, 0, 1) * (if gloomy % 2 == 1 then 0.35 else 1)
 	Lighting.ClockTime = (ticks / 1000 + 6) % 24
 	Lighting.Brightness = 0.4 + 1.6 * light
 	Lighting.Ambient = mix(rgb(62, 66, 92), rgb(140, 140, 150), light)

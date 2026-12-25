@@ -331,6 +331,9 @@ do
 	check("lines that come and go don't push out signs", store.texts[sign] == "a sign" and store.texts[both] == "a word" and #store.brief <= Words.BRIEF and store.texts[store:id("count 1", true)] == "count 1")
 end
 
+for input, fine in { [1] = { "watch", 2 }, [2] = { "watch", 1 } } do check(`may look at {input}`, Inputs.check(fine) ~= nil) end
+check("but at nothing else", Inputs.check({ "watch", 3 }) == nil and Inputs.check({ "watch", 0.5 }) == nil and Inputs.check({ "watch" }) == nil)
+
 -- Mesher: every visible block covered once, nothing else
 w = flat()
 for i, p in { { 2, 1, 2, 1 }, { 3, 1, 2, 1 }, { 2, 2, 2, 1 }, { 8, 1, 8, 2 }, { 9, 1, 9, 5 } } do

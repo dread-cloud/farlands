@@ -10,6 +10,7 @@ local Aim = require(Shared.Aim)
 local Mobs = require(Shared.Mobs)
 local Ride = require(Shared.Ride)
 local Icons = require(Shared.Icons)
+local Spans = require(Shared.Spans)
 local World = require(Shared.World)
 local Figures = require(script.Parent.Figures)
 local IconSheet = require(script.Parent.IconSheet)
@@ -19,7 +20,7 @@ local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("The
 local STUDS = Renderer.STUDS
 
 -- See docs/protocol.md, `look`
-type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }?, r: number? }
+type Look = { n: number?, v: number?, h: number?, s: number?, b: number?, c: number?, z: number?, p: number?, i: { any }?, w: any, k: { string }?, a: number?, o: { number }?, r: number?, y: { number }?, q: { any }?, m: { any }? }
 type Figure = {
 	kind: string, model: Model, at: { number }, to: { number }, width: number, height: number, -- as Minecraft gives them
 	wide: number, tall: number, -- with its size taken into account
@@ -52,7 +53,7 @@ for _, kind in { "item", "item_display", "snowball", "egg", "ender_pearl", "eye_
 
 -- `words`: names, by number, once they've been checked. `stepped`: someone else's footstep.
 function Entities.new(renderer: Renderer.Renderer, words: { [number]: string }, looks: { [number]: World.Look }, stepped: ({ number }) -> (), maps: Maps.Maps)
-	return setmetatable({ renderer = renderer, words = words, looks = looks, maps = maps, stepped = stepped, icons = nil :: IconSheet.IconSheet?, bodies = nil :: Figures.Figures?, moving = {} :: { BasePart }, places = {} :: { CFrame }, turn = 0, figures = {} :: { [number]: Figure }, me = -1, mount = -1, drive = nil :: { number }? }, Entities)
+	return setmetatable({ renderer = renderer, words = words, looks = looks, maps = maps, stepped = stepped, icons = nil :: IconSheet.IconSheet?, bodies = nil :: Figures.Figures?, moving = {} :: { BasePart }, places = {} :: { CFrame }, turn = 0, figures = {} :: { [number]: Figure }, me = -1, mount = -1, team = nil :: string?, drive = nil :: { number }? }, Entities)
 end
 export type Entities = typeof(Entities.new(nil :: any, nil :: any, nil :: any, nil :: any, nil :: any))
 
@@ -184,6 +185,20 @@ local function frame(self: Entities, f: Figure)
 	end
 end
 
+-- What it says over its head: the name in its team's colours, and for players perhaps a score under it
+local function name(self: Entities, f: Figure)
+	local label, look = f.label, f.look
+	if not label then return end
+	local q = look.q
+	label.Visible = not q or not (q[1] == 1 or q[1] == 2 and q[2] ~= self.team or q[1] == 3 and q[2] == self.team)
+	local styled = if look.n then self.words[look.n] else nil
+	local text = Spans.escape(if f.word then self.words[f.word] or "" else "")
+	if styled then text = Spans.rich(styled, look.y) end
+	local m = look.m
+	if m and #text > 0 then text ..= `\n{Spans.escape(`{if type(m[1]) == "table" then self.words[m[1][1]] or "" else m[1]} {self.words[m[2]] or ""}`)}` end
+	if #text > 0 then label.Text = text end
+end
+
 -- The figure as it looks now. The model's own part is at its feet, and everything turns around that.
 local function build(self: Entities, f: Figure)
 	if FRAMES[f.kind] then return frame(self, f) end
@@ -243,7 +258,7 @@ local function build(self: Entities, f: Figure)
 		local text = Instance.new("TextLabel")
 		text.Size = UDim2.fromScale(1, 1)
 		text.BackgroundTransparency = 1
-		text.Text = self.words[word] or ""
+		text.RichText = true
 		text.TextColor3 = Theme.text
 		text.TextStrokeTransparency = 0.4
 		text.TextWrapped = true
@@ -252,6 +267,7 @@ local function build(self: Entities, f: Figure)
 		text.Parent = gui
 		gui.Parent = f.model
 		f.label = text
+		name(self, f)
 	end
 end
 
@@ -287,7 +303,7 @@ function Entities.look(self: Entities, id: number, look: Look)
 	local same = shape(f.look) == shape(look)
 	f.look = look
 	if not FRAMES[f.kind] then measure(f) end
-	if not same then build(self, f) elseif f.label and not f.word and look.n then f.label.Text = self.words[look.n] or f.label.Text end
+	if not same then build(self, f) else name(self, f) end
 end
 
 -- 1 swung, 2 got hurt, 3 died
@@ -303,10 +319,17 @@ function Entities.act(self: Entities, id: number, what: number)
 	else f.dead = now end
 end
 
-function Entities.word(self: Entities, id: number, text: string)
+function Entities.word(self: Entities, id: number)
 	for _, f in self.figures do
-		if f.label and (f.word or f.look.n) == id then f.label.Text = text end
+		if f.label and (f.word == id or f.look.n == id or f.look.m and (f.look.m[2] == id or type(f.look.m[1]) == "table" and f.look.m[1][1] == id)) then name(self, f) end
 	end
+end
+
+-- Which team they're in themselves: some names are only for that, or only for the others
+function Entities.side(self: Entities, team: string?)
+	if team == self.team then return end
+	self.team = team
+	for _, f in self.figures do name(self, f) end
 end
 
 function Entities.move(self: Entities, id: number, to: { number })

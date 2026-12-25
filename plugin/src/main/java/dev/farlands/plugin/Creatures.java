@@ -17,7 +17,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.cloudburstmc.math.vector.Vector3d;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.protocol.data.game.PlayerListEntry;
@@ -50,11 +49,16 @@ final class Creatures {
         double speed, jump, step, fly; // only for what can be steered
         int[] boost; // how often it was spurred on, and for how many ticks the last time
         boolean sits, cold, still;
+        String owner = ""; // what scoreboards know it by
+        Component called; // the name it was given
+        float health;
+        double most;
 
         Seen(String type, Host.Spot at, boolean headed) {
             this.headed = headed;
             this.type = type;
             this.at = at;
+            if (headed) most = ServerBlocks.usual(type, org.bukkit.attribute.Attribute.MAX_HEALTH);
             if (Mount.steering(type) == null || !headed) return;
             speed = ServerBlocks.usual(type, org.bukkit.attribute.Attribute.MOVEMENT_SPEED);
             jump = ServerBlocks.usual(type, org.bukkit.attribute.Attribute.JUMP_STRENGTH);
@@ -105,7 +109,10 @@ final class Creatures {
     private int me;
     private String world = "";
 
-    Creatures(ServerBlocks blocks, Host host, String id, Runnable riding, Consumer<Host.Spot> corrected) {
+    private final Screen screen;
+
+    Creatures(ServerBlocks blocks, Host host, String id, Runnable riding, Consumer<Host.Spot> corrected, Screen screen) {
+        this.screen = screen;
         this.blocks = blocks;
         this.host = host;
         this.id = id;
@@ -176,6 +183,8 @@ final class Creatures {
                 seen.put(p.getEntityId(), s);
                 float[] size = blocks.size(type);
                 UUID uuid = p.getUuid();
+                s.owner = type.equals("player") ? names.getOrDefault(uuid, "") : String.valueOf(uuid);
+                name(s);
                 long user = type.equals("player") && uuid != null && RobloxIdentity.isRoblox(uuid) ? uuid.getLeastSignificantBits() : 0;
                 host.spawn(id, world, p.getEntityId(), type, names.get(uuid), user, pushes(type), size[0], size[1], at);
                 if (p.getData() instanceof FallingBlockData falling) {
@@ -234,6 +243,7 @@ final class Creatures {
                 if (s == null) return false; // their own
                 for (Attribute a : p.getAttributes()) {
                     if (is(a, AttributeType.Builtin.SCALE)) s.scale = value(a, null);
+                    else if (is(a, AttributeType.Builtin.MAX_HEALTH)) s.most = value(a, null);
                     else if (is(a, AttributeType.Builtin.MOVEMENT_SPEED)) s.speed = value(a, null);
                     else if (is(a, AttributeType.Builtin.JUMP_STRENGTH)) s.jump = value(a, null);
                     else if (is(a, AttributeType.Builtin.STEP_HEIGHT)) s.step = value(a, null);
@@ -310,6 +320,10 @@ final class Creatures {
         } else if (n == blocks.striderCold && s.type.equals("strider") && value instanceof Boolean b) s.cold = b;
         else if (n == blocks.camelPose && s.type.startsWith("camel") && value instanceof Long since) s.sits = since < 0;
         else if (n == blocks.ghastStill && s.type.equals("happy_ghast") && value instanceof Boolean b) s.still = b;
+        if (n == blocks.health && s.headed && value instanceof Float f) {
+            s.health = f;
+            return;
+        }
         if (blocks.kinds.read(s.type, s.known, n, value, s.look)) return;
         if (n == blocks.flags && value instanceof Byte b) flag(s.look, "h", (b & 0x20) != 0); // can't be seen
         else if (n == blocks.name && value instanceof Optional<?> o) name(s, o.orElse(null));
@@ -351,10 +365,36 @@ final class Creatures {
         else look.remove(key);
     }
 
-    private static void name(Seen s, Object name) {
-        String text = name instanceof Component c ? PlainTextComponentSerializer.plainText().serialize(c).strip() : "";
-        if (text.isEmpty()) s.look.remove("n");
-        else s.look.addProperty("n", text.length() > 200 ? text.substring(0, 200) : text);
+    private void name(Seen s, Object name) {
+        s.called = name instanceof Component c ? c : null;
+        name(s);
+    }
+
+    /** What's over its head: its name, as its team makes it look, and for players perhaps a score. */
+    private void name(Seen s) {
+        boolean player = s.type.equals("player");
+        Component name = s.called != null ? s.called : player && !s.owner.isEmpty() ? Component.text(s.owner) : null;
+        Styled text = name == null ? null : screen.named(s.owner, name);
+        if (text == null && s.called != null) text = Styled.of(name, 200);
+        if (text == null || text.text().isBlank()) s.look.remove("n");
+        else s.look.addProperty("n", text.text());
+        put(s.look, "y", text == null || text.text().isBlank() ? null : text.spans());
+        put(s.look, "q", screen.seenBy(s.owner));
+        put(s.look, "m", player ? screen.below(s.owner) : null);
+    }
+
+    private static void put(JsonObject look, String key, JsonArray value) {
+        if (value == null) look.remove(key);
+        else look.add(key, value);
+    }
+
+    /** These may be called something else now; null for anyone. */
+    void renamed(java.util.Collection<String> who) {
+        seen.forEach((entity, s) -> {
+            if (who != null ? !who.contains(s.owner) : !s.type.equals("player")) return;
+            name(s);
+            host.look(id, entity, s.look);
+        });
     }
 
     private static void size(Seen s) {
@@ -434,6 +474,10 @@ final class Creatures {
         e.add("seat", seat(s, place, "player", 1));
         e.addProperty("wide", round(usual[0] * size));
         e.addProperty("tall", round((usual[1] - (s.sits ? 1.43 : 0)) * size));
+        if (s.headed && s.most > 0) {
+            e.addProperty("health", Math.ceil(s.health));
+            e.addProperty("most", Math.ceil(s.most));
+        }
         String by = place > 0 || s.look.has("o") ? null : Mount.steering(s.type);
         if (by != null && s.headed && !s.wears.has(by.equals("ghast") ? "body" : "saddle") || s.still) by = null;
         if (by != null && s.headed) {

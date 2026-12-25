@@ -17,12 +17,14 @@ local Quality = require(Shared.Quality)
 local Recipes = require(Shared.Recipes)
 local Ride = require(Shared.Ride)
 local World = require(Shared.World)
+local Boards = require(script.Parent.Boards)
 local Controls = require(script.Parent.Controls)
 local Entities = require(script.Parent.Entities)
 local Figures = require(script.Parent.Figures)
 local Hud = require(script.Parent.Hud)
 local IconSheet = require(script.Parent.IconSheet)
 local Maps = require(script.Parent.Maps)
+local People = require(script.Parent.People)
 local Renderer = require(script.Parent.Renderer)
 local Signs = require(script.Parent.Signs)
 local Sky = require(script.Parent.Sky)
@@ -94,6 +96,8 @@ local icons: IconSheet.IconSheet? = nil
 local window: Window.Window
 local talk: Talk.Talk
 local writer: Writer.Writer
+local people: People.People
+local boards = Boards.new(words, world.looks)
 local function item(): Bag.Item? -- in the hand
 	return bag:get(slot)
 end
@@ -191,6 +195,10 @@ controls = Controls.new({
 		if playing() then send("swap") end
 	end,
 	bag = function()
+		if people.visible then
+			people:hide()
+			return
+		end
 		if not playing() or window.visible or writer.visible then return end
 		if mount and mount.bag then
 			send("inside") -- the server opens it
@@ -201,6 +209,20 @@ controls = Controls.new({
 		controls.busy = true
 		hud.bar.Visible = false
 		window:show()
+	end,
+	people = function(which, down)
+		if people.visible and not people.held then return end -- closes itself
+		if not down then
+			if people.held then people:hide() end
+			return
+		end
+		if window.visible or writer.visible or talk.visible or gone or loading then return end
+		local held = which == 1 and controls:device() == "keyboard" -- as long as the key's down
+		if not held then
+			controls:drop()
+			controls.busy = true
+		end
+		people:show(which, held, controls:device() == "gamepad")
 	end,
 	talk = function()
 		if window.visible or writer.visible or gone then return end
@@ -221,8 +243,10 @@ controls = Controls.new({
 })
 talk = Talk.new(words, function(n) send("phrase", n) end, function() controls.busy = window.visible end)
 writer = Writer.new(words, { send = send, closed = function() controls.busy = window.visible or talk.visible end })
+people = People.new(words, world.looks, { watch = function(what) send("watch", what) end, closed = function() controls.busy = window.visible or talk.visible or writer.visible end })
 local function writing() -- they're about to
 	talk:hide()
+	people:hide()
 	window:hide()
 	controls:drop()
 	controls.busy = true
@@ -255,6 +279,7 @@ local function changes(list: { { number } })
 end
 local function getOff()
 	mount, driven, was, shownYaw = nil, nil, nil, nil
+	hud:rides(nil)
 	entities.mount, entities.drive = -1, nil
 	controls.sneaking = false
 end
@@ -272,6 +297,7 @@ local on: { [string]: (any) -> () } = {
 			hud:above((if device == "touch" then "Sneak" elseif device == "gamepad" then "B" else "Shift") .. " to get off")
 		end
 		mount = r
+		hud:rides(r.health, r.most)
 		entities.mount = r.e
 		if not r.by then driven, was = nil, nil
 		elseif driven and old then Ride.update(driven, old, r)
@@ -398,12 +424,26 @@ local on: { [string]: (any) -> () } = {
 		window.dirty = true
 		hud:experience(x.level, x.part)
 	end,
+	body = function(b)
+		hud:body(b)
+		entities:side(b.team)
+	end,
+	bosses = function(b)
+		boards:show("bosses", b)
+		Sky.gloom(b.sky or 0)
+	end,
+	side = function(s) boards:show("side", s) end,
+	effects = function(e) boards:magic(e.l) end,
+	toast = function(t) boards:toast(t) end,
+	list = function(l) people:told("list", l) end,
+	feats = function(f) people:told("feats", f) end,
 	health = function(h)
 		health, food = h.health, h.food
 		hud:vitals(health, food)
 		if health <= 0 then
 			controls:drop()
 			writer:hide()
+			people:hide()
 			window:close()
 			hud:say("You died", "Respawn")
 		elseif not gone then
@@ -458,7 +498,8 @@ local on: { [string]: (any) -> () } = {
 	word = function(w)
 		words[w[1]] = w[2]
 		if gone and reason == w[1] then hud:say(w[2], "Join again") end
-		entities:word(w[1], w[2])
+		entities:word(w[1])
+		people:word()
 		maps:word(w[1])
 		writer:word(w[1], w[2])
 		showQuick()
@@ -495,6 +536,7 @@ local on: { [string]: (any) -> () } = {
 		gone = true
 		window:hide()
 		writer:hide()
+		people:hide()
 		state = nil
 		controls:drop()
 		Loading.hide()
@@ -693,6 +735,9 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 		signs:step(now, x, y, z)
 	end
 	writer:step(now)
+	boards:step(now)
+	people:step(now)
+	hud.note.Position = UDim2.new(0.5, 0, 0, 12 + boards.high)
 	renderer:step(if loading then 0.012 else 0.004)
 	talk:step()
 	sounds:step()
@@ -730,6 +775,7 @@ local painter = renderer:start(data)
 if painter then
 	icons = IconSheet.new(painter.models, painter.pixels)
 	window.icons = icons
+	boards.icons, people.icons = icons, icons
 	entities.icons = icons
 	if data and data.mobs then entities.bodies = Figures.new(painter, data, Renderer.STUDS) end
 end
