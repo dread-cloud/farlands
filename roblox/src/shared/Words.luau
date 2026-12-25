@@ -6,7 +6,7 @@ local Words = {}
 Words.__index = Words
 Words.MOST = 3000
 local TEXTS: { [string]: { string } } = {
-	window = { "title" }, left = { "reason" }, spawn = { "n" }, book = { "text", "title", "by" }, system = { "text" }, bar = { "text" }, title = { "title", "sub" }, said = { "from" },
+	window = { "title" }, left = { "reason" }, spawn = { "n" }, book = { "text", "title", "by" }, system = { "text" }, bar = { "text" }, title = { "title", "sub" }, said = { "from" }, chat = { "from", "text" },
 }
 
 -- `filter` may wait, and gives nil if it couldn't. `ready` is told when a text is through.

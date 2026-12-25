@@ -83,7 +83,8 @@ local replicator = Replicator.new(function(id, kind, payload)
 	elseif kind == "known" then c.recipes:learn(payload)
 	elseif kind == "note" then c.note = payload.text
 	elseif kind == "health" then c.health = payload.health
-	elseif kind == "phrases" then c.phrases = payload.list
+	elseif kind == "phrases" then c.phrases, c.typed = payload.list, payload.typed
+	elseif kind == "chat" then table.insert(c.heard, payload)
 	elseif kind == "said" then table.insert(c.said, payload)
 	elseif kind == "system" then table.insert(c.system, payload.text)
 	elseif kind == "choices" then c.choices = payload
@@ -113,7 +114,7 @@ for i = 1, count do
 	clients[id] = {
 		id = id, name = if count == 1 then `RobloxTester{part}` else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
 		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, bag = Bag.new(), recipes = Recipes.new(), windows = 0,
-		said = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false,
+		said = {}, heard = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false,
 	}
 end
 
@@ -224,6 +225,8 @@ elseif count == 1 then
 	local moved = me.teleports
 	console("clear " .. mc)
 	console(`execute positioned {ox} -60 10 run kill @e[type=!player,distance=..19]`) -- left over from last time
+	local joinedCreative = me.able.creative -- if last time stopped halfway
+	console("gamemode survival " .. mc)
 	console(`fill {ox - 5} -60 -5 {ox + 5} -45 40 air`)
 	console(`fill {ox - 5} -63 -5 {ox + 5} -62 40 dirt`)
 	console(`fill {ox - 5} -61 -5 {ox + 5} -61 40 grass_block`)
@@ -376,7 +379,7 @@ elseif count == 1 then
 	close()
 
 	-- Creative
-	assert(not me.able.creative and next(me.stock) == nil, "no list of items in survival")
+	assert(not me.able.creative and (joinedCreative or next(me.stock) == nil), "no list of items in survival")
 	console("gamemode creative " .. mc)
 	wait("creative, with every item", 5, function() return me.able.creative and me.able.may and me.stock.gold_block and me.stock.cooked_beef end)
 	local kinds = 0
@@ -388,6 +391,8 @@ elseif count == 1 then
 	wait("took gold blocks", 4, function() return has(0, "gold_block", 64) end)
 	console(`execute if items entity {mc} hotbar.0 gold_block run give {mc} paper`)
 	wait("Minecraft agrees", 4, function() return total("paper") == 1 end)
+	console(`setblock {bx} {by - 1} {bz} grass_block`) -- what stood on it may have turned it to dirt
+	wait("grass", 4, function() return me.world:look(me.world:get(bx, by - 1, bz) or 0).name == "grass_block" end)
 	push(me, { "copy", bx, by - 1, bz })
 	wait("copied the ground", 4, function() return total("grass_block") == 1 end)
 	local teleports = me.teleports
@@ -438,7 +443,7 @@ elseif count == 1 then
 	console(`execute positioned {ox} -60 0 run kill @e[type=!player,distance=..20]`)
 
 	-- Talking
-	assert(me.phrases and #me.phrases == 16, "has the phrases")
+	assert(me.phrases and #me.phrases == 16 and me.typed ~= nil, "has the phrases")
 	push(me, { "phrase", table.find(me.phrases, "Follow me") :: number - 1 })
 	console("say Restart at noon")
 	wait("the server's own messages", 4, function() return hear("Restart at noon") end)
@@ -455,9 +460,20 @@ elseif count == 1 then
 		wait("hears a phrase from Minecraft", 4, function() return #me.said >= 1 and me.said[#me.said].from == "JavaWatcher" and me.phrases[me.said[#me.said].k] == "Thanks!" end)
 		local had = #me.said + #me.system
 		console("testmenu JavaWatcher meet me at the old oak")
+		if me.typed then
+			wait("hears what a Java player types", 4, function() return #me.heard == 1 and me.heard[1].from == "JavaWatcher" and me.heard[1].text == "meet me at the old oak" end)
+		end
 		task.wait(1.5)
-		assert(not hear("old oak") and #me.said + #me.system == had, "a Java player's own words reached Roblox")
+		assert(not hear("old oak") and #me.said + #me.system == had and (me.typed or #me.heard == 0), "a Java player's own words reached Roblox another way")
 	end
+	-- What's typed in Roblox's chat. The Roblox server sends it, so the game's check refuses it too
+	local heard = #me.heard + #me.said + #me.system
+	table.insert(me.inputs, { "chat", if me.typed then "shall we build a castle" else "secret message" })
+	table.insert(me.inputs, { "chat", "Thanks!" })
+	table.insert(me.inputs, { "chat", "/say secret message" })
+	task.wait(1.5)
+	assert(#me.heard + #me.said + #me.system == heard, "a Roblox player heard themselves twice")
+	print(if me.typed then "BRIDGED" else "NOT BRIDGED")
 
 	else
 	local teleports = me.teleports
@@ -623,7 +639,7 @@ elseif count == 1 then
 
 	console("effect clear " .. mc) -- the apple's
 	console(`damage {mc} 6`)
-	wait("got hurt", 5, function() return me.health == 14 end)
+	wait("got hurt", 5, function() return me.health >= 14 and me.health < 20 end) -- it starts to grow back at once
 	console("kill " .. mc)
 	wait("died", 5, function() return me.health == 0 end)
 	wait("in plain English", 3, function()

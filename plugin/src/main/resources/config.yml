@@ -15,12 +15,18 @@ view-distance: 4
 max-roblox-servers: 10
 max-players-per-roblox-server: 50
 
-# Roblox doesn't allow games to carry conversations around its own chat, so what players type isn't passed on
-# between Minecraft and Roblox. These work on both sides: a Roblox player picks one from a list, and Roblox
-# players see it when a Minecraft player types exactly this. 24 at most.
+# Whether what players type in the public chat crosses between Minecraft and Roblox. FOR PRIVATE TESTS ONLY:
+# Roblox's rules say players may only have conversations through Roblox's own chat, and it takes games down that
+# carry them another way. Set this to false before opening the game to people.
+# Either way, Roblox's filter sees everything first, and private messages stay on their own side.
+chat-bridge: true
+
+# These work on both sides, with or without the bridge: a Roblox player picks one from a list, and Roblox players
+# see it when a Minecraft player types exactly this. 24 at most.
 phrases: ["Hi!", "Yes", "No", "Thanks!", "Sorry!", "Help!", "Follow me", "Wait here", "Come here", "Look out!", "Good job!", "Want to trade?", "Let's build", "Let's mine", "On my way", "Bye!"]
 
-# Tell Minecraft players about that the first time they chat while Roblox players are on.
+# Without the bridge: tell Minecraft players that only those get through, the first time they chat while Roblox
+# players are on.
 explain-chat: true
 
 # Commands Roblox players can't use, because they send what someone typed to other players. Aliases are found

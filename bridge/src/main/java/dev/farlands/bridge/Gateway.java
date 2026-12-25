@@ -26,7 +26,7 @@ import java.util.zip.GZIPOutputStream;
  * every player on that Roblox server did, and answers with what changed (docs/protocol.md).
  */
 public final class Gateway implements AutoCloseable {
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     public record Settings(String bind, int port, String secret, int maxHosts, int maxPlayersPerHost) {
         public Settings {
@@ -141,7 +141,10 @@ public final class Gateway implements AutoCloseable {
         if (id == null || !id.matches("[A-Za-z0-9_-]{8,64}")) throw new Refused(400, "Bad X-Farlands-Server header");
 
         byte[] raw = ex.getRequestBody().readNBytes(MAX_BODY + 1);
-        if (raw.length > MAX_BODY) throw new Refused(413, "Too much data");
+        if (raw.length > MAX_BODY) { // hanging up halfway would lose the answer, and Roblox would send it all again
+            for (int i = 0; i < 16 && ex.getRequestBody().readNBytes(MAX_BODY).length > 0; i++) ;
+            throw new Refused(413, "Too much data");
+        }
         JsonObject json = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8)).getAsJsonObject();
         if (json.get("version").getAsInt() != VERSION) throw new Refused(426, "The Roblox game and the plugin are different versions");
         Batch batch = parse(json);
@@ -199,7 +202,7 @@ public final class Gateway implements AutoCloseable {
             case "pick", "power", "create" -> 3; // window, choice, how; window and two effects; slot, item, count
             case "page" -> 2; // window, which
             case "copy" -> 3; // x, y, z
-            case "command" -> {
+            case "command", "chat" -> {
                 text(in, 1, MAX_COMMAND);
                 yield 0;
             }
@@ -210,7 +213,7 @@ public final class Gateway implements AutoCloseable {
             case "undig", "respawn", "item", "release", "swap" -> 0;
             default -> throw new IllegalArgumentException("Unknown input");
         };
-        boolean words = in.get(0).getAsString().equals("command") || in.get(0).getAsString().equals("name");
+        boolean words = List.of("command", "chat", "name").contains(in.get(0).getAsString());
         if (in.size() != numbers + (words ? 2 : 1)) throw new IllegalArgumentException("Wrong input length");
         for (int i = 1; i <= numbers; i++) {
             if (!in.get(i).getAsJsonPrimitive().isNumber()) throw new IllegalArgumentException("Not a number");

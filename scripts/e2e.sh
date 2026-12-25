@@ -53,6 +53,10 @@ check "the Java player saw the stone placed" "block $(spot PLACES) is now 1$" wa
 check "both agree where they ended up ($final)" "player at $(printf '%.2f %.2f %.2f' ${final:-9 9 9})" watcher.log
 check "the Java player reads a phrase from Roblox" 'chat .*RobloxTester2.*Follow me' watcher.log
 check "but not a command that talks" 'BLOCKED' play.log
-if grep -q 'secret message' "$out/watcher.log"; then echo "FAILED: a Roblox player's own words reached Minecraft"; failed=1; fi
+if grep -q '^BRIDGED' "$out/play.log"; then
+    check "and what's typed in Roblox's chat" 'chat .*RobloxTester2.*shall we build a castle' watcher.log
+    check "once, also if it's a phrase" 'chat .*RobloxTester2.*Thanks!' watcher.log
+fi
+if grep -q 'secret message' "$out/watcher.log"; then echo "FAILED: something from Roblox that shouldn't reach Minecraft did"; failed=1; fi
 if grep -E 'RobloxTester.*(moved (wrongly|too quickly))' "$out/server.log"; then echo "FAILED: the server didn't like how they moved"; failed=1; fi
 exit $failed

@@ -438,8 +438,8 @@ check("stops to breathe", paused == 32, paused)
 local icon = Icons.draw(models, pixels, "stick", nil) :: buffer
 check("a flat item's picture", buffer.readu8(icon, 0) == 255 and buffer.readu8(icon, 3) == 255)
 local solid = Icons.draw(models, pixels, "stone", look("stone")) :: buffer
-check("a block from its corner", buffer.readu8(solid, 3) == 0 and buffer.readu8(solid, (24 * 48 + 24) * 4 + 3) > 0)
-check("a parcel for what we don't know", buffer.readu8(Icons.draw(models, pixels, "mystery", nil) :: buffer, (24 * 48 + 24) * 4 + 3) == 255)
+check("a block from its corner", buffer.readu8(solid, 3) == 0 and buffer.readu8(solid, (32 * Icons.SIZE + 32) * 4 + 3) > 0)
+check("a parcel for what we don't know", buffer.readu8(Icons.draw(models, pixels, "mystery", nil) :: buffer, (32 * Icons.SIZE + 32) * 4 + 3) == 255)
 
 -- The new inputs
 check("hit, eat, drop, swap", Inputs.check({ "hit", 2 ^ 31 - 1 }) and Inputs.check({ "item" }) and Inputs.check({ "drop", 1 }) and Inputs.check({ "swap" }))
@@ -547,11 +547,11 @@ for _, n in { { t = "window", title = "shop" }, { t = "spawn", n = "Rex" }, { t 
 	words:hide(n)
 	check("nor a " .. n.t, type(n.title or n.n or n.reason) == "number")
 end
-local talked = { { t = "system", text = "a" }, { t = "bar", text = "b" }, { t = "title", title = "c", sub = "d" }, { t = "said", from = "Al", e = 3, k = 1 }, { t = "book", id = 4, text = "e", by = "Al" }, { t = "phrases", list = { "Hi", "Bye" } }, { t = "look", e = 3, l = { n = "Rex" } }, { t = "choices", id = 4, kind = "merchant", list = { { { "stick", 1, 0, 0 }, {}, { "stick", 1, 0, 0, { n = "Magic" } }, 0 } } } } :: { any }
+local talked = { { t = "system", text = "a" }, { t = "bar", text = "b" }, { t = "title", title = "c", sub = "d" }, { t = "said", from = "Al", e = 3, k = 1 }, { t = "chat", from = "Al", e = 3, text = "yo" }, { t = "book", id = 4, text = "e", by = "Al" }, { t = "phrases", list = { "Hi", "Bye" } }, { t = "look", e = 3, l = { n = "Rex" } }, { t = "choices", id = 4, kind = "merchant", list = { { { "stick", 1, 0, 0 }, {}, { "stick", 1, 0, 0, { n = "Magic" } }, 0 } } } } :: { any }
 for _, n in talked do
 	words:hide(n)
 	local rest = serde.encode("json", n)
-	for _, text in { "a", "b", "c", "d", "e", "Al", "Hi", "Bye", "Rex", "Magic" } do check(`{n.t} has no text left in it`, not string.find(rest, `"{text}"`, 1, true) or text == "e", rest) end
+	for _, text in { "a", "b", "c", "d", "e", "Al", "Hi", "Bye", "Rex", "Magic", "yo" } do check(`{n.t} has no text left in it`, not string.find(rest, `"{text}"`, 1, true) or text == "e", rest) end
 	check(`{n.t} lists its texts`, #n.words >= 1)
 end
 clean = nil

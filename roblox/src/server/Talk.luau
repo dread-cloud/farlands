@@ -1,7 +1,8 @@
 --!strict
--- Text from players, on the Roblox server: commands typed in Roblox's chat, and names for items. Both leave Roblox,
--- so Roblox's filter sees them first, and what it would change isn't sent at all.
+-- Text from players, on the Roblox server: what they type in Roblox's chat, commands there, and names for items. All
+-- of it leaves Roblox, so Roblox's filter sees it first. Commands and names it would change aren't sent at all.
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local TextChatService = game:GetService("TextChatService")
 local TextService = game:GetService("TextService")
 
@@ -12,13 +13,58 @@ Talk.MOST = 300 -- commands to offer
 local THEIRS: { [string]: boolean } = {}
 for _, name in { "help", "?", "whisper", "w", "mute", "m", "unmute", "um", "clear", "cls", "console", "version", "v", "emote", "e", "team", "t", "mc" } do THEIRS[name] = true end
 
--- The text, unless Roblox would change anything about it
-function Talk.fine(player: Player, text: string): boolean
-	if not string.find(text, "%a") then return true end
+-- The text as Roblox lets everyone see it, or nil if it can't be checked now. Waits.
+function Talk.filter(player: Player, text: string): string?
 	local ok, clean = pcall(function()
 		return TextService:FilterStringAsync(text, player.UserId, Enum.TextFilterContext.PublicChat):GetNonChatStringForBroadcastAsync()
 	end)
-	return ok and clean == text
+	return if ok then clean else nil
+end
+
+-- Whether Roblox leaves it as it is
+function Talk.fine(player: Player, text: string): boolean
+	return Talk.filter(player, text) == text
+end
+
+-- Whether Roblox lets this player see and use chat: it depends on their age check, parents and country. Waits.
+function Talk.may(player: Player): boolean
+	local ok, may = pcall(function() return TextChatService:CanUserChatAsync(player.UserId) end)
+	return if ok then may == true else RunService:IsStudio()
+end
+
+-- Calls `heard` with what someone types in Roblox's public chat, once Roblox takes it. Whispers and teams have
+-- channels of their own, so those stay private.
+function Talk.listen(heard: (Player, string) -> ())
+	task.spawn(function()
+		local channels = TextChatService:WaitForChild("TextChannels", 60)
+		local general: any = channels and channels:WaitForChild("RBXGeneral", 60)
+		if not general then
+			warn("Farlands: Roblox's chat isn't there, so nothing typed in it reaches Minecraft.")
+			return
+		end
+		local seen: { [string]: boolean } = {}
+		general.ShouldDeliverCallback = function(message: any, _: any): boolean -- asked once for everyone who'd get it
+			local source = message.TextSource
+			local key = source and `{source.UserId} {message.MessageId} {message.Text}`
+			if key and not seen[key] then
+				seen[key] = true
+				task.delay(5, function() seen[key] = nil end)
+				local player = Players:GetPlayerByUserId(source.UserId)
+				local text = Talk.plain(message.Text)
+				if player and text ~= "" and string.sub(text, 1, 1) ~= "/" then task.spawn(heard, player, text) end
+			end
+			return true
+		end
+	end)
+end
+
+-- Without the codes Roblox's chat uses for < and &, line breaks, and Minecraft's colour codes
+function Talk.plain(text: string): string
+	for _, code in { { "&lt;", "<" }, { "&gt;", ">" }, { "&quot;", '"' }, { "&apos;", "'" }, { "&amp;", "&" } } do text = string.gsub(text, code[1], code[2]) end
+	text = string.gsub(string.gsub(text, "%c+", " "), "\u{A7}", "")
+	text = string.match(text, "^%s*(.-)%s*$") or ""
+	if #text > 256 then text = string.sub(text, 1, (utf8.offset(text, 0, 257) or 257) - 1) end
+	return text
 end
 
 -- `run` gets a command without its slash; `note` shows its player a line.
@@ -39,7 +85,7 @@ function Talk.new(run: (Player, string) -> (), note: (Player, string) -> ())
 		if now - (last[player] or -1) < 1 then return end
 		last[player] = now
 		local rest = string.match(command, "^%S+%s+(.*)$")
-		if rest and not Talk.fine(player, rest) then
+		if rest and string.find(rest, "[^%d%s~^.-]") and not Talk.fine(player, rest) then -- places like 100 64 -20 are fine
 			note(player, "Roblox doesn't allow that text.")
 			return
 		end

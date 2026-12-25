@@ -6,7 +6,7 @@ type Post = (body: string) -> (boolean, number, string)
 
 local Bridge = {}
 Bridge.__index = Bridge
-Bridge.VERSION = 2
+Bridge.VERSION = 3
 Bridge.PER_SECOND = 7 -- Roblox allows 500 requests a minute; this is 420
 
 function Bridge.new(post: Post, encode: (any) -> string, decode: (string) -> any)

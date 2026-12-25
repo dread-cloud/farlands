@@ -54,7 +54,7 @@ class GatewayTest {
     }
 
     private String sync(int batch, long ack, String players) throws Exception {
-        HttpResponse<String> r = post(SECRET, "server-one", "{\"version\":2,\"batch\":" + batch + ",\"ack\":" + ack + ",\"players\":" + players + "}");
+        HttpResponse<String> r = post(SECRET, "server-one", "{\"version\":3,\"batch\":" + batch + ",\"ack\":" + ack + ",\"players\":" + players + "}");
         assertEquals(200, r.statusCode(), r.body());
         return r.body();
     }
@@ -65,7 +65,7 @@ class GatewayTest {
 
     @Test
     void onlyTheSecretGetsIn() throws Exception {
-        String body = "{\"version\":2,\"batch\":1,\"ack\":0,\"players\":[" + player(1, "[]") + "]}";
+        String body = "{\"version\":3,\"batch\":1,\"ack\":0,\"players\":[" + player(1, "[]") + "]}";
         assertEquals(401, post("wrong", "server-one", body).statusCode());
         assertEquals(401, post(SECRET + "x", "server-one", body).statusCode());
         assertTrue(log.isEmpty());
@@ -100,13 +100,13 @@ class GatewayTest {
     @Test
     void textsAreChecked() throws Exception {
         sync(1, 0, "[" + player(1, "[]") + "]");
-        sync(2, 0, "[" + player(1, "[[\"command\",\"home base\"],[\"name\",4,\"B\u00fcchse\"],[\"fly\",1],[\"phrase\",3],[\"pick\",4,2,1],[\"power\",4,2,6],[\"create\",5,900,64],[\"page\",4,1],[\"copy\",-5,64,9]]") + "]");
-        assertEquals(9, log.size() - 1);
+        sync(2, 0, "[" + player(1, "[[\"command\",\"home base\"],[\"chat\",\"hello there\"],[\"name\",4,\"B\u00fcchse\"],[\"fly\",1],[\"phrase\",3],[\"pick\",4,2,1],[\"power\",4,2,6],[\"create\",5,900,64],[\"page\",4,1],[\"copy\",-5,64,9]]") + "]");
+        assertEquals(10, log.size() - 1);
         int batch = 3;
-        for (String bad : new String[]{"[\"command\",\"a\\nb\"]", "[\"command\",\"\u00a74red\"]", "[\"command\",\"" + "a".repeat(257) + "\"]", "[\"command\",5]", "[\"command\"]", "[\"command\",\"a\",\"b\"]",
+        for (String bad : new String[]{"[\"command\",\"a\\nb\"]", "[\"command\",\"\u00a74red\"]", "[\"command\",\"" + "a".repeat(257) + "\"]", "[\"command\",5]", "[\"chat\",5]", "[\"chat\",\"a\\nb\"]", "[\"chat\",\"" + "a".repeat(257) + "\"]", "[\"command\"]", "[\"command\",\"a\",\"b\"]",
                 "[\"name\",4,\"" + "a".repeat(51) + "\"]", "[\"name\",\"x\",\"y\"]", "[\"fly\",\"1\"]", "[\"create\",5,900,1e9]", "[\"slot\",\"3\"]"}) {
             sync(batch++, 0, "[" + player(1, "[" + bad + "]") + "]");
-            assertEquals(10, log.size(), bad);
+            assertEquals(11, log.size(), bad);
         }
     }
 
@@ -148,13 +148,13 @@ class GatewayTest {
 
     @Test
     void nonsenseIsRefused() throws Exception {
-        for (String bad : new String[]{"", "[]", "{}", "nope", "{\"version\":2,\"batch\":1,\"ack\":0,\"players\":5}",
-                "{\"version\":2,\"batch\":1,\"ack\":0,\"players\":[{\"id\":{}}]}"}) {
+        for (String bad : new String[]{"", "[]", "{}", "nope", "{\"version\":3,\"batch\":1,\"ack\":0,\"players\":5}",
+                "{\"version\":3,\"batch\":1,\"ack\":0,\"players\":[{\"id\":{}}]}"}) {
             assertEquals(400, post(SECRET, "server-one", bad).statusCode(), bad);
         }
         assertEquals(426, post(SECRET, "server-one", "{\"version\":9,\"batch\":1,\"ack\":0,\"players\":[]}").statusCode());
         assertEquals(413, post(SECRET, "server-one", " ".repeat(1 << 21)).statusCode());
-        assertEquals(400, post(SECRET, "bad name!", "{\"version\":2,\"batch\":1,\"ack\":0,\"players\":[]}").statusCode());
+        assertEquals(400, post(SECRET, "bad name!", "{\"version\":3,\"batch\":1,\"ack\":0,\"players\":[]}").statusCode());
         assertTrue(log.isEmpty());
     }
 

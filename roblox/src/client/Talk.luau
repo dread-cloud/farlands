@@ -1,6 +1,6 @@
 --!strict
 -- What's said. Players on Roblox talk to each other in Roblox's own chat. This adds what the Minecraft server says to
--- it, and the list of phrases that also reach Minecraft's players (see Chat.java for why it's only those).
+-- it, what people there type if the chat bridge is on, and the list of phrases that always reach them (see Chat.java).
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
@@ -22,7 +22,7 @@ function Talk.new(words: { [number]: string }, say: (number) -> (), closed: () -
 		if bubbles then (bubbles :: any).Enabled = true end
 	end)
 	local gui = make("ScreenGui", (Players.LocalPlayer :: Player):WaitForChild("PlayerGui"), { Name = "FarlandsPhrases", ResetOnSpawn = false, DisplayOrder = 4, Enabled = false })
-	local self = setmetatable({ words = words, say = say, closed = closed, gui = gui, phrases = {} :: { number }, lines = {} :: { Line }, visible = false, shownAt = 0, spoke = 0 }, Talk)
+	local self = setmetatable({ words = words, say = say, closed = closed, gui = gui, phrases = {} :: { number }, lines = {} :: { Line }, visible = false, shownAt = 0, spoke = 0, explained = false }, Talk)
 	UserInputService.InputBegan:Connect(function(input, used)
 		if not self.visible or used or os.clock() - self.shownAt < 0.05 then return end -- not the press that opened it
 		if input.KeyCode == Enum.KeyCode.T or input.KeyCode == Enum.KeyCode.ButtonB or input.KeyCode == Enum.KeyCode.DPadUp then self:hide() end
@@ -42,22 +42,26 @@ function Talk.line(self: Talk, texts: { number }, how: (...string) -> string, sh
 end
 
 -- What can be said, by the numbers of the texts. The first time also explains who hears what.
-function Talk.offer(self: Talk, phrases: { number })
-	local first = #self.phrases == 0
+function Talk.offer(self: Talk, phrases: { number }, typed: boolean?)
 	self.phrases = phrases
-	if first and #phrases > 0 then
-		self:line({}, function() return "This chat is for players on Roblox. Players on Minecraft don't see it: for something everyone sees, press T or the Say button." end)
-	end
+	if self.explained or not (typed or #phrases > 0) then return end
+	self.explained = true
+	self:line({}, function()
+		return if typed then "Players on Minecraft see what you type here, and you see what they type. Whispers stay on Roblox."
+			else "This chat is for players on Roblox. Players on Minecraft don't see it: for something everyone sees, press T or the Say button."
+	end)
 end
 
 function Talk.system(self: Talk, text: number)
 	self:line({ text }, function(t) return plain(t) end)
 end
 
--- `figure` is who said it, if they're in sight
 function Talk.said(self: Talk, from: number, phrase: number, figure: BasePart?)
-	local text = self.phrases[phrase]
-	if not text then return end
+	if self.phrases[phrase] then self:chat(from, self.phrases[phrase], figure) end
+end
+
+-- `figure` is who said it, if they're in sight
+function Talk.chat(self: Talk, from: number, text: number, figure: BasePart?)
 	self:line({ from, text }, function(name, t) return `<b>{plain(name)}</b>: {plain(t)}` end, function(t)
 		if figure and figure.Parent then
 			local on: BasePart = figure

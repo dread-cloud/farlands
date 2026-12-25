@@ -8,7 +8,7 @@ local Pixels = require("./Pixels")
 local World = require("./World")
 
 local Icons = {}
-Icons.SIZE = 48
+Icons.SIZE = 64 -- small textures (16) and big ones (64) both fit in it evenly
 local SIZE = Icons.SIZE
 local SHADE = { 0.5, 1, 0.8, 0.8, 0.6, 0.6 } -- by direction, as in Minecraft
 

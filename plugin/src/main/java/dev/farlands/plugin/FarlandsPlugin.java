@@ -145,10 +145,14 @@ public final class FarlandsPlugin extends JavaPlugin implements Listener {
         return chat;
     }
 
-    /** Says it as if they'd typed it, so chat plugins treat it like anyone else's. */
-    void speak(UUID who, String text) {
+    /** Says it as if they'd typed it here, so chat plugins treat it like anyone else's. {@code typed}: not a phrase. */
+    void speak(UUID who, String text, boolean typed) {
         Player p = Bukkit.getPlayer(who);
-        if (p != null) p.getScheduler().run(this, task -> p.chat(text), null);
+        if (p == null || text.startsWith("/")) return; // Bukkit would run that as a command
+        p.getScheduler().run(this, task -> {
+            chat.saying(who, typed ? text : null);
+            p.chat(text);
+        }, null);
     }
 
     int biomeCount() {

@@ -31,9 +31,14 @@ import org.bukkit.event.player.PlayerQuitEvent;
 
 /**
  * What may be said between Minecraft and Roblox. Roblox wants every conversation its players have to go through its
- * own chat, which checks ages and filters words, and takes games down that carry one around it. So Roblox players
- * talk to each other in Roblox's chat, and with Minecraft's players through a fixed list of phrases. What the
- * server itself says (joins, deaths, announcements) does go to Roblox, but not what other players typed.
+ * own chat, which checks ages and filters words, and takes games down that carry one around it. So there's a switch,
+ * {@code chat-bridge}:
+ * <ul>
+ * <li>On: what's typed in the public chat crosses both ways. For private tests.
+ * <li>Off: only a fixed list of phrases does.
+ * </ul>
+ * What the server itself says (joins, deaths, announcements) always goes to Roblox; private messages never do. What a
+ * Roblox player types is never sent to other Roblox players: Roblox's own chat does that, for those who may see it.
  */
 final class Chat implements Listener {
     private static final long REMEMBER_NANOS = 10_000_000_000L;
@@ -43,6 +48,8 @@ final class Chat implements Listener {
     private final List<Pattern> hidden = new ArrayList<>();
     private final Set<String> blocked = new HashSet<>();
     private final boolean explain;
+    private final boolean bridged;
+    private final Map<UUID, String> fromRoblox = new ConcurrentHashMap<>(); // typed there, about to be said here
     private final Map<String, Long> typed = new ConcurrentHashMap<>(); // by Minecraft's players, lately
     private final Set<UUID> told = ConcurrentHashMap.newKeySet();
 
@@ -58,6 +65,19 @@ final class Chat implements Listener {
             }
         }
         explain = config.getBoolean("explain-chat", true);
+        bridged = config.getBoolean("chat-bridge", true);
+        if (bridged) log.warning("The chat bridge is on: what players type crosses between Minecraft and Roblox. Roblox's rules don't allow that in a public game, so set chat-bridge to false in config.yml before opening it to people.");
+    }
+
+    /** Whether what players type crosses. */
+    boolean bridged() {
+        return bridged;
+    }
+
+    /** A Roblox player is about to say this here, having typed it in Roblox's chat; or null, having picked a phrase. */
+    void saying(UUID who, String typed) {
+        if (typed == null) fromRoblox.remove(who);
+        else fromRoblox.put(who, typed);
     }
 
     String phrase(int n) {
@@ -71,6 +91,7 @@ final class Chat implements Listener {
             JsonArray list = new JsonArray();
             phrases.forEach(list::add);
             e.add("list", list);
+            e.addProperty("typed", bridged);
             return List.of(e);
         });
     }
@@ -84,7 +105,7 @@ final class Chat implements Listener {
         return c != null && (blocked.contains(c.getName().toLowerCase(Locale.ROOT)) || c.getAliases().stream().anyMatch(a -> blocked.contains(a.toLowerCase(Locale.ROOT))));
     }
 
-    /** Whether something the server says is really a player talking, as chat plugins send it. */
+    /** Whether something the server says is really a player talking, as chat plugins send it, and shouldn't cross. */
     boolean hides(String message) {
         for (Pattern p : hidden) if (p.matcher(message).find()) return true;
         long now = System.nanoTime();
@@ -109,13 +130,16 @@ final class Chat implements Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     public void onTyped(AsyncChatEvent event) {
         String text = PlainTextComponentSerializer.plainText().serialize(event.message());
-        if (index(text) < 0) remember(text);
+        UUID who = event.getPlayer().getUniqueId();
+        if (bridged ? text.equals(fromRoblox.get(who)) : index(text) < 0) remember(text);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onCommand(PlayerCommandPreprocessEvent event) {
         String[] parts = event.getMessage().substring(1).split("\\s+", 3);
         if (parts.length < 2 || !talks(parts[0])) return;
+        Player to = parts.length < 3 ? null : Bukkit.getPlayerExact(parts[1]);
+        if (to != null && RobloxIdentity.isRoblox(to.getUniqueId())) event.getPlayer().sendMessage(Component.text("Private messages don't reach players on Roblox."));
         remember(parts[parts.length - 1]); // /msg name text
         remember(event.getMessage().substring(1 + parts[0].length())); // /r text
     }
@@ -124,12 +148,19 @@ final class Chat implements Listener {
     public void onChat(AsyncChatEvent event) {
         if (sessions.isEmpty()) return;
         Player from = event.getPlayer();
-        int n = index(PlainTextComponentSerializer.plainText().serialize(event.message()));
-        if (n >= 0) {
+        if (fromRoblox.remove(from.getUniqueId()) != null) return; // Roblox's own chat showed it there
+        boolean roblox = RobloxIdentity.isRoblox(from.getUniqueId());
+        String text = PlainTextComponentSerializer.plainText().serialize(event.message());
+        int n = index(text);
+        if (n >= 0 || bridged && !roblox) {
             Set<UUID> audience = new HashSet<>();
             for (Audience a : event.viewers()) if (a instanceof Player p) audience.add(p.getUniqueId());
-            for (MinecraftSession s : sessions) if (audience.contains(s.uuid())) s.said(from.getEntityId(), from.getName(), n);
-        } else if (explain && !RobloxIdentity.isRoblox(from.getUniqueId()) && told.add(from.getUniqueId())) {
+            for (MinecraftSession s : sessions) {
+                if (!audience.contains(s.uuid())) continue;
+                if (n >= 0) s.said(from.getEntityId(), from.getName(), n);
+                else s.heard(from.getEntityId(), from.getName(), text);
+            }
+        } else if (explain && !roblox && told.add(from.getUniqueId())) {
             from.sendMessage(Component.text("Players on Roblox can't read this chat. They do see these: " + String.join("  ", phrases)));
         }
     }
@@ -137,6 +168,7 @@ final class Chat implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         told.remove(event.getPlayer().getUniqueId());
+        fromRoblox.remove(event.getPlayer().getUniqueId());
     }
 
     private int index(String text) {

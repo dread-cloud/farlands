@@ -1,4 +1,4 @@
-# Protocol, version 2
+# Protocol, version 3
 
 `POST /v1/sync` with headers `Authorization: Bearer <secret>`, `Content-Type: application/json` and
 `X-Farlands-Server: <8-64 letters, digits, _ or ->` (new for every Roblox server). One request at a time.
@@ -14,7 +14,7 @@
 ## Request
 
 ```json
-{"version":2,"batch":12,"ack":340,"players":[{"id":"261","name":"Someone","attempt":1,"inputs":[["slot",2]]}]}
+{"version":3,"batch":12,"ack":340,"players":[{"id":"261","name":"Someone","attempt":1,"inputs":[["slot",2]]}]}
 ```
 
 - `batch` goes up by one per new request. A resend keeps its number, and its inputs aren't played twice.
@@ -49,6 +49,7 @@
 | `["copy",x,y,z]` | Creative only: take the block there in hand |
 | `["fly",on]` | Start (1) or stop (0) flying |
 | `["phrase",n]` | Say one of the `phrases`, from 0. At most one a second |
+| `["chat",text]` | Typed in Roblox's public chat, 256 letters at most. Only the Roblox server sends these, filtered. Ignored if the chat bridge is off |
 | `["command",text]` | Without the `/`, 256 letters at most. Only the Roblox server sends these, from Roblox's own chat commands |
 
 Texts can't have line breaks or `§`.
@@ -63,7 +64,7 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 
 ## Response
 
-`{"version":2,"seq":341,"more":false,"events":[...]}`. Each event has a type `t`; those with `p` are for that player only.
+`{"version":3,"seq":341,"more":false,"events":[...]}`. Each event has a type `t`; those with `p` are for that player only.
 
 | Event | |
 | --- | --- |
@@ -93,7 +94,8 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `pace` `p,speed,jump_boost?,levitation?,slow_falling?` | How fast they walk (0.1 is usual), and effects that change how they move, from 1 |
 | `xp` `p,level,part` | |
 | `stock` `i,s` | Every item for creative players, in parts: `[number,name,block]`, and `states` that weren't sent before |
-| `phrases` `list` | |
+| `phrases` `list,typed` | `typed`: whether the chat bridge is on |
+| `chat` `p,from,e,text` | Someone (entity `e`) on Minecraft typed this |
 | `said` `p,from,e,k` | Someone (entity `e`) said phrase `k`, from 1 |
 | `system` `p,text` | A line from the server for the chat |
 | `bar` `p,text`, `title` `p,title,sub,ticks` | The line above the hotbar, and big text for a while |

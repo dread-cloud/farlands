@@ -75,19 +75,30 @@ In the bag, a chest or anything else that's open:
 
 ## Chat
 
-Roblox requires conversations between its players to go through its own chat, which checks ages and filters
-words, and may take a game down that carries them another way. So:
+`chat-bridge` in the plugin's `config.yml` decides what crosses between Minecraft and Roblox.
 
-- Players on Roblox talk to each other in Roblox's normal chat. Players on Minecraft don't see it.
-- What players on Minecraft type isn't shown on Roblox either.
-- Both sides see the **phrases** in `config.yml` ("Follow me", "Thanks!"): picked from a list on Roblox, or typed
-  word for word in Minecraft. From May 2027 Roblox wants such lists made with its own Quick Words feature.
-- Roblox players do see what the server itself says: joins, deaths, plugin messages, titles.
-- Commands work in Roblox's chat (`/home`), except those that would send someone a message (`blocked-commands` in
-  `config.yml`). If Roblox has its own command of the same name, use `/mc` in front: `/mc help`.
+| | `true`, for private tests | `false`, for a public game |
+| --- | --- | --- |
+| What players type in the public chat | Crosses both ways | Stays on its own side |
+| The phrases in `config.yml` ("Follow me", "Thanks!") | Cross both ways | Cross both ways |
+| Joins, deaths, plugin messages, titles | Shown on Roblox | Shown on Roblox |
+| Whispers, team chat and `/msg` | Stay on their own side | Stay on their own side |
 
-See Roblox's [chat guidelines](https://create.roblox.com/docs/en-us/chat/guidelines). If a chat plugin's messages
-still get through, add them to `hidden-messages`.
+**It's on by default for now. Turn it off before opening the game to people.** Roblox requires conversations between
+its players to go through its own chat, and may take a game down that carries them another way: see its
+[chat guidelines](https://create.roblox.com/docs/en-us/chat/guidelines). It also wants lists of phrases made with its
+own Quick Words feature from May 2027.
+
+With the bridge on:
+
+- Roblox players type in Roblox's normal chat. The Roblox server passes on what Roblox let through, filtered.
+- What's typed on Minecraft goes through Roblox's filter, and only to players Roblox lets chat.
+- If there are several Roblox servers, players on one don't see what those on another type. Minecraft players see all.
+- On Minecraft it's normal chat, so mutes and chat plugins work on it.
+
+Commands work in Roblox's chat either way (`/home`), except those that would send someone a message
+(`blocked-commands`). If Roblox has its own command of the same name, use `/mc` in front: `/mc help`. If a chat
+plugin's messages show up on Roblox when they shouldn't, add them to `hidden-messages`.
 
 ## How it looks
 
@@ -114,6 +125,10 @@ A resource pack can be used instead: `python3 scripts/textures.py <minecraft 26.
 [resource pack ...]` (needs Pillow) writes to `roblox/assets/`, which git ignores. **Minecraft's own textures
 belong to Mojang, and most packs to their makers: only use that to test in private, and never publish a place
 or commit files with them in it.**
+
+Tested with [Faithful 64x](https://faithfulpack.net), which covers every block and item. Its
+[license](https://faithfulpack.net/license) is relaxed about private projects. For anything public it asks for credit
+and a link, and doesn't allow using it as a substitute where Minecraft's own textures wouldn't be allowed.
 
 ## Publish it
 

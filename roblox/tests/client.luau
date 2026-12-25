@@ -834,6 +834,12 @@ check("one that never comes doesn't hold up the rest", #chatted == 4 and chatted
 tell({ "spawn", { e = 60, k = "player", at = { 24, 1, 20, 0, 0 }, wide = 0.6, tall = 1.8, n = 45, u = 77 } }, { "word", { 45, "Steph" } }, { "said", { from = 45, e = 60, k = 2 } })
 frames(3)
 check("a phrase shows who said it, over their head", chatted[5] == "<b>Steph</b>: Follow me" and bubbles[1][2] == "Follow me" and bubbles[1][1].Parent.Parent == folder)
+tell({ "chat", { from = 45, e = 60, text = 46 } }, { "word", { 46, "anyone for <gold>?" } })
+frames(3)
+check("so does what someone typed on Minecraft", chatted[6] == "<b>Steph</b>: anyone for &lt;gold&gt;?" and bubbles[2][2] == "anyone for <gold>?", chatted[6])
+tell({ "phrases", { list = { 40, 41 }, typed = true } })
+frames(3)
+check("explains it only once", #chatted == 6)
 local body = new("Part", nil)
 local figure = new("Model", workspace)
 body.Parent = figure

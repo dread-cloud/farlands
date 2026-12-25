@@ -15,7 +15,7 @@ local Words = require(Shared.Words)
 local Config = require(script.Parent.Config)
 local Talk = require(script.Parent.Talk)
 
-type Member = { player: Player, id: string, attempt: number, inputs: { { any } }, out: { any }, allowance: number, last: number, words: { [number]: boolean }, named: number }
+type Member = { player: Player, id: string, attempt: number, inputs: { { any } }, out: { any }, allowance: number, last: number, words: { [number]: boolean }, named: number, chats: boolean, asked: number, hushed: boolean }
 local members: { [string]: Member } = {}
 
 local remote = Instance.new("RemoteEvent")
@@ -79,6 +79,29 @@ local offer = Talk.new(function(player, command)
 	local m = members[tostring(player.UserId)]
 	if m then table.insert(m.inputs, { "command", command }) end
 end, note)
+
+-- The chat bridge: what's typed in the public chat crosses, if the plugin's config.yml says so.
+local bridged = false
+Talk.listen(function(player, text)
+	if not bridged or not members[tostring(player.UserId)] then return end
+	local clean = Talk.filter(player, text)
+	local m = members[tostring(player.UserId)]
+	if not m then return end
+	if clean then table.insert(m.inputs, { "chat", clean }) else note(player, "Roblox couldn't check that, so Minecraft didn't get it.") end
+end)
+
+-- Whether they may read what people on Minecraft type. Asks Roblox again now and then, without waiting for it.
+local function reads(m: Member): boolean
+	if os.clock() >= m.asked then
+		m.asked = os.clock() + 60
+		task.spawn(function() m.chats = Talk.may(m.player) end)
+	end
+	if not m.chats and not m.hushed then
+		m.hushed = true
+		note(m.player, "Someone on Minecraft is talking, but Roblox has chat turned off for you.")
+	end
+	return m.chats
+end
 
 -- What to call an item in an anvil
 local function rename(m: Member, input: { any })
@@ -149,7 +172,10 @@ remote.OnServerEvent:Connect(function(player: Player, message: any)
 	local id = tostring(player.UserId)
 	local m = members[id]
 	if message == "ready" then -- the player's game is listening, so it's safe to join them
-		if not m then members[id] = { player = player, id = id, attempt = 1, inputs = {}, out = {}, allowance = 60, last = os.clock(), words = {}, named = -Talk.RENAME } end
+		if m then return end
+		local new: Member = { player = player, id = id, attempt = 1, inputs = {}, out = {}, allowance = 60, last = os.clock(), words = {}, named = -Talk.RENAME, chats = false, asked = os.clock() + 60, hushed = false }
+		members[id] = new
+		new.chats = Talk.may(player)
 		return
 	end
 	if not m then return end
@@ -193,6 +219,14 @@ local function sync()
 		if event.t == "commands" then
 			offer(event.list)
 			continue
+		elseif event.t == "phrases" then
+			if event.typed and not bridged and not RunService:IsStudio() then
+				warn("Farlands: the chat bridge is on. That's against Roblox's rules in a public game: keep this one private, or set chat-bridge to false in the plugin's config.yml.")
+			end
+			bridged = event.typed == true
+		elseif event.t == "chat" then
+			local m = members[event.p]
+			if not m or not reads(m) then continue end
 		end
 		words:hide(event)
 		replicator:event(event)

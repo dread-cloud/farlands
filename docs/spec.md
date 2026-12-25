@@ -20,9 +20,11 @@ once. Conceptually Geyser + Floodgate, for Roblox.
 - **Paper decides what a click does.** The game shows the likely outcome at once and undoes it if the server
   disagrees. The plugin turns each move into the same clicks a Java player would make.
 - **Everything players write is filtered** by Roblox before anyone on Roblox sees it.
-- **No conversations across.** Roblox's chat stays on Roblox and Minecraft's on Minecraft, because Roblox's rules
-  allow no other way. A fixed list of phrases and the server's own messages do cross. `Chat.java` also spots chat
-  plugins that send what players typed as a server message, and commands that do.
+- **Conversations cross only in private tests.** Roblox's rules want them in Roblox's own chat, so `chat-bridge` is one
+  switch in the plugin's config. The Roblox server reads the public channel where Roblox decides who gets a message
+  (`ShouldDeliverCallback`), so whispers and teams stay private and devices can't skip Roblox's checks. A fixed list
+  of phrases and the server's own messages always cross. `Chat.java` also spots chat plugins that send what players
+  typed as a server message, and commands that do.
 - **Controls: Roblox's own for moving and looking, Minecraft Bedrock's for everything else.** Players keep
   the stick, camera and sensitivity settings they know from other Roblox games.
 - **The surface first.** About 70% of a chunk's data is under the ground, so players only get that when they

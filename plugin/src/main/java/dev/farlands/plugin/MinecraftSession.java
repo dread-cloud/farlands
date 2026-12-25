@@ -99,6 +99,8 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private double allowance = 20;
     private long saidAt = System.nanoTime();
     private long spoke = System.nanoTime() - 2_000_000_000L;
+    private double lines = 5; // they may type right now
+    private long typedAt = System.nanoTime();
     private int minSection;
     private int sectionCount;
     private int biomeCount;
@@ -274,7 +276,17 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 long now = System.nanoTime();
                 if (text == null || now - spoke < 1_000_000_000L) break;
                 spoke = now;
-                plugin.speak(who.uuid(), text);
+                plugin.speak(who.uuid(), text, false);
+            }
+            case "chat" -> { // typed in Roblox's chat, which has checked and filtered it
+                String text = in.get(1).getAsString().strip();
+                if (!plugin.chat().bridged() || text.isEmpty() || text.startsWith("/")) break; // that would run a command
+                long now = System.nanoTime();
+                lines = Math.min(5, lines + (now - typedAt) / 1e9);
+                typedAt = now;
+                if (lines < 1) break; // Roblox slows down people who type too much well before this
+                lines--;
+                plugin.speak(who.uuid(), text, true);
             }
             case "swap" -> send(new ServerboundPlayerActionPacket(PlayerAction.SWAP_HANDS, Vector3i.ZERO, Direction.DOWN, 0));
             default -> {
@@ -436,13 +448,18 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         return s.length() > 400 ? s.substring(0, 400) : s;
     }
 
-    private void says(String text) {
-        if (text.isEmpty() || plugin.chat().hides(text)) return;
+    /** False if the chat is being flooded, by a plugin for example. */
+    private synchronized boolean room() {
         long now = System.nanoTime();
         allowance = Math.min(20, allowance + (now - saidAt) / 1e9 * 4);
         saidAt = now;
-        if (allowance < 1) return; // some plugin is flooding the chat
+        if (allowance < 1) return false;
         allowance--;
+        return true;
+    }
+
+    private void says(String text) {
+        if (text.isEmpty() || plugin.chat().hides(text) || !room()) return;
         JsonObject e = new JsonObject();
         e.addProperty("text", text);
         host.tell(id, "system", e, false);
@@ -483,6 +500,16 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         host.tell(id, "said", e, false);
     }
 
+    /** Someone on Minecraft typed something. */
+    void heard(int entity, String name, String text) {
+        if (text.isBlank() || !room()) return;
+        JsonObject e = new JsonObject();
+        e.addProperty("from", name);
+        e.addProperty("e", entity);
+        e.addProperty("text", text.length() > 256 ? text.substring(0, 256) : text);
+        host.tell(id, "chat", e, false);
+    }
+
     /** The names of the commands this player may use, for Roblox's chat to offer. */
     private void commands(ClientboundCommandsPacket p) {
         JsonArray list = new JsonArray();
@@ -497,7 +524,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
 
     private void command(String command) {
         if (command.isBlank()) return;
-        if (plugin.chat().talks(command)) windows.say("Use Roblox's chat to talk, or pick a phrase.");
+        if (plugin.chat().talks(command)) windows.say(plugin.chat().bridged() ? "That command doesn't work from Roblox. To talk, just type in the chat." : "Use Roblox's chat to talk, or pick a phrase.");
         else send(new ServerboundChatCommandPacket(command.strip()));
     }
 

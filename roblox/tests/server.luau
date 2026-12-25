@@ -31,6 +31,7 @@ local task = {
 		return coroutine.yield()
 	end,
 	spawn = function(f: any, ...: any) resume(coroutine.create(f), ...) end,
+	delay = function(t: number, f: () -> ()) table.insert(waiting, { thread = coroutine.create(f), at = now + t, from = now }) end,
 }
 local function pass(seconds: number)
 	local till = now + seconds
@@ -58,6 +59,20 @@ roblox.implementProperty("RemoteEvent", "OnServerEvent", function() return fromC
 roblox.implementProperty("TextChatCommand", "Triggered", function(self: any)
 	commands[self.PrimaryAlias] = commands[self.PrimaryAlias] or signal()
 	return commands[self.PrimaryAlias]
+end)
+local chats = place:GetService("TextChatService")
+local channel = roblox.Instance.new("TextChannel")
+channel.Name = "RBXGeneral"
+local channels = roblox.Instance.new("Folder")
+channels.Name = "TextChannels"
+channel.Parent, channels.Parent = channels, chats
+local passes: any = nil -- what decides who gets a line in Roblox's chat
+roblox.implementProperty("TextChannel", "ShouldDeliverCallback", function() return passes end, function(_: any, f: any) passes = f end)
+roblox.implementMethod("Instance", "WaitForChild", function(self: any, name: string) return self:FindFirstChild(name) end)
+local mayChat: { [number]: boolean } = { [11] = true, [22] = false }
+roblox.implementMethod("TextChatService", "CanUserChatAsync", function(_: any, id: number)
+	if mayChat[id] == nil then error("not here") end
+	return mayChat[id]
 end)
 local got: { [string]: { { any } } } = {} -- what each player's device was sent
 roblox.implementMethod("RemoteEvent", "FireClient", function(_: any, player: any, list: { { any } })
@@ -171,7 +186,7 @@ fromClient:Fire(a, "ready")
 fromClient:Fire(b, "ready")
 pass(1)
 local last = requests[#requests]
-check("both join", #last.players == 2 and last.version == 2 and last.players[1].attempt == 1)
+check("both join", #last.players == 2 and last.version == 3 and last.players[1].attempt == 1)
 check("about seven requests a second", #requests >= 6 and #requests <= 8, #requests)
 
 ---------------------------------------------------------------- what devices send
@@ -230,6 +245,52 @@ commands["/home"]:Fire({ UserId = 11 }, "/home")
 pass(1.2)
 check("one a second", #sent(11, "command") == 1)
 commands["/home"]:Fire({ UserId = 999 }, "/home") -- someone who has just left
+
+---------------------------------------------------------------- the chat bridge
+local message = 0
+local function types(who: any, line: string)
+	message += 1
+	local m = { TextSource = { UserId = who.UserId }, MessageId = tostring(message), Text = line }
+	for _, p in here do check("never keeps a line from anyone", passes(m, { UserId = p.UserId }) == true) end -- asked for each
+	pass(0.5)
+end
+types(a, "hello there")
+check("nothing crosses unless the plugin says so", #sent(11, "chat") == 0)
+answers = { { t = "phrases", list = { "Hi!" }, typed = true } }
+pass(0.5)
+types(a, "hello &lt;you&gt; &amp; you")
+c = sent(11, "chat")
+check("what's typed crosses, once", #c == 1 and c[1][2] == "hello <you> & you", c[1] and c[1][2])
+types(a, "a badword here")
+c = sent(11, "chat")
+check("as Roblox's filter leaves it", #c == 1 and c[1][2] == "a ####### here", c[1] and c[1][2])
+types(a, "/home sweet home")
+types(a, "&#32; \n ")
+check("never as a command", #sent(11, "command") == 0)
+sent(11, "chat")
+filterWorks = false
+types(a, "hello again")
+filterWorks = true
+check("not at all when the filter is down", #sent(11, "chat") == 0 and string.find(told("Ann", "note").text, "check", 1, true))
+fromClient:Fire(a, { { "chat", "straight from a hacked device" } })
+pass(0.5)
+check("a device can't skip Roblox's chat", #sent(11, "chat") == 0)
+answers = { { t = "chat", p = "11", from = "Steve", e = 5, text = "badword to you" }, { t = "chat", p = "22", from = "Steve", e = 5, text = "badword to you" } }
+pass(1)
+check("what's typed on Minecraft arrives", told("Ann", "chat") and told("Ann", "chat").e == 5 and type(told("Ann", "chat").text) == "number")
+check("filtered", told("Ann", "word")[2] == "####### to you" or told("Ann", "word")[2] == "Steve", told("Ann", "word")[2])
+check("but not for someone Roblox lets nobody talk to", told("Bob", "chat") == nil and string.find(told("Bob", "note").text, "chat turned off", 1, true))
+mayChat[22] = true
+pass(61)
+answers = { { t = "chat", p = "22", from = "Steve", e = 5, text = "one" } }
+pass(0.5)
+answers = { { t = "chat", p = "22", from = "Steve", e = 5, text = "two" } }
+pass(0.5)
+check("until Roblox does", told("Bob", "chat") ~= nil)
+answers = { { t = "phrases", list = { "Hi!" }, typed = false } }
+pass(0.5)
+types(a, "hello there")
+check("and it can be turned off", #sent(11, "chat") == 0)
 
 ---------------------------------------------------------------- texts from Minecraft
 answers = { { t = "system", p = "11", text = "Steve badword joined" }, { t = "health", p = "22", health = 12, food = 20 } }
