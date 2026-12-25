@@ -20,6 +20,9 @@ once. Conceptually Geyser + Floodgate, for Roblox.
 - **Paper decides what a click does.** The game shows the likely outcome at once and undoes it if the server
   disagrees. The plugin turns each move into the same clicks a Java player would make.
 - **Everything players write is filtered** by Roblox before anyone on Roblox sees it.
+- **No conversations across.** Roblox's chat stays on Roblox and Minecraft's on Minecraft, because Roblox's rules
+  allow no other way. A fixed list of phrases and the server's own messages do cross. `Chat.java` also spots chat
+  plugins that send what players typed as a server message, and commands that do.
 - **Controls: Roblox's own for moving and looking, Minecraft Bedrock's for everything else.** Players keep
   the stick, camera and sensitivity settings they know from other Roblox games.
 - **The surface first.** About 70% of a chunk's data is under the ground, so players only get that when they
@@ -45,14 +48,17 @@ The loading screen stays until everything within two chunks is drawn, 20 seconds
 
 - What *others* do arrives a few tenths of a second late. Fine for building and exploring; not for
   fighting other players.
-- Vines, ladders, boats, elytra and potion effects don't affect movement on the Roblox side yet, so the
-  server will correct the player.
+- Boats, horses, elytra, slime, powder snow and bubble columns don't affect movement on the Roblox side yet, so
+  the server will correct the player. Whoever gets onto something is taken off it again.
 - Grass, leaves and water have the plains' colours everywhere.
-- An anvil's rename, trading, enchanting, looms, stonecutters, beacons and lecterns don't work yet.
-- Shulker boxes, banners and signs are plain boxes, chest lids don't open, and mobs have no models yet.
+- Books can be read, not written. Signs show no text. Scoreboards and boss bars aren't shown.
+- An item can get a new name once a minute, because Roblox allows players to write to others only that often
+  outside its chat.
+- Shulker boxes, banners and signs are plain boxes, chest lids don't open, and mobs and players are boxes too.
+- Minecraft doesn't tell players when a trade sells out. It shows as soon as it's paid for and gives nothing.
 
 ## Next
 
 1. Try it on real devices; measure frame rate and memory on a cheap phone.
-2. Chat. 3. Mobs and tools with proper models. 4. Trading, enchanting and the other missing windows.
-5. Fighting: see how it feels with the delay. 6. Velocity.
+2. Choose how it looks and sounds, then models for mobs, players and tools.
+3. Riding. 4. Fighting: see how it feels with the delay. 5. Velocity.

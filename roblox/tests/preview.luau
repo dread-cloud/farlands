@@ -57,14 +57,15 @@ return function(playerGui: any, wide: number, tall: number, top: number, behind:
 			end
 		end
 		local inner = ""
-		if (g:IsA("TextLabel") or g:IsA("TextButton")) and g.Text ~= "" then
+		local shown = if not (g:IsA("TextLabel") or g:IsA("TextButton") or g:IsA("TextBox")) then "" elseif g:IsA("TextBox") and g.Text == "" then g.PlaceholderText else g.Text
+		if shown ~= "" then
 			local across = if g.TextXAlignment.Name == "Left" then "flex-start" elseif g.TextXAlignment.Name == "Right" then "flex-end" else "center"
 			local down = if g.TextYAlignment.Name == "Top" then "flex-start" elseif g.TextYAlignment.Name == "Bottom" then "flex-end" else "center"
 			local most = g:FindFirstChildOfClass("UITextSizeConstraint")
 			table.insert(css, `display:flex;justify-content:{across};align-items:{down};font-family:"{g.Font.Name}",sans-serif;font-size:{if most then most.MaxTextSize else g.TextSize}px;line-height:1.15;color:{rgba(g.TextColor3, g.TextTransparency)}`)
 			if not g.TextWrapped then table.insert(css, "white-space:nowrap") end
 			if g.TextStrokeTransparency < 1 then table.insert(css, `text-shadow:0 0 2px rgba(0,0,0,{1 - g.TextStrokeTransparency}),0 0 2px rgba(0,0,0,{1 - g.TextStrokeTransparency})`) end
-			inner = `<span style="white-space:{if g.TextWrapped then "pre-wrap" else "pre"}">{(string.gsub(string.gsub(g.Text, "&", "&amp;"), "<", "&lt;"))}</span>`
+			inner = `<span style="white-space:{if g.TextWrapped then "pre-wrap" else "pre"}">{(string.gsub(string.gsub(shown, "&", "&amp;"), "<", "&lt;"))}</span>`
 		elseif g:IsA("ImageLabel") then
 			local pixels, size = picture(g)
 			if pixels then

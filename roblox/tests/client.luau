@@ -162,6 +162,20 @@ roblox.implementMethod("GuiService", "GetGuiInset", function() return Vector2.ne
 roblox.implementMethod("StarterGui", "SetCoreGuiEnabled", function() end)
 roblox.implementMethod("StarterGui", "SetCore", function() end)
 roblox.implementMethod("ReplicatedFirst", "RemoveDefaultLoadingScreen", function() end)
+-- Sounds and the chat
+local played: { { any } } = {}
+roblox.implementMethod("Sound", "Play", function(self: any) table.insert(played, { self.SoundId, self.PlaybackSpeed, self.Volume, self.Parent }) end)
+roblox.implementMethod("Sound", "Stop", function() end)
+local chats = place:GetService("TextChatService")
+local bubbleChat = new("BubbleChatConfiguration", chats, { Name = "BubbleChatConfiguration" })
+local typingIn = new("ChatInputBarConfiguration", chats, { Name = "ChatInputBarConfiguration", IsFocused = false })
+new("TextChannel", new("Folder", chats, { Name = "TextChannels" }), { Name = "RBXSystem" })
+local chatted: { string }, bubbles: { { any } } = {}, {}
+roblox.implementMethod("TextChannel", "DisplaySystemMessage", function(_: any, text: string) table.insert(chatted, text) end)
+roblox.implementMethod("TextChatService", "DisplayBubble", function(_: any, on: any, text: string) table.insert(bubbles, { on, text }) end)
+local friends: { [number]: any } = {}
+roblox.implementMethod("Players", "GetPlayerByUserId", function(_: any, id: number) return friends[id] end)
+local focused: any = nil
 local input = place:GetService("UserInputService")
 input.PreferredInput = Enum.PreferredInput.KeyboardAndMouse
 local down: { [any]: boolean } = {}
@@ -171,7 +185,7 @@ local function isDown(_: any, ...: any): boolean
 end
 roblox.implementMethod("UserInputService", "IsKeyDown", isDown)
 roblox.implementMethod("UserInputService", "IsGamepadButtonDown", isDown)
-roblox.implementMethod("UserInputService", "GetFocusedTextBox", function() return nil end)
+roblox.implementMethod("UserInputService", "GetFocusedTextBox", function() return focused end)
 roblox.implementMethod("UserInputService", "GetMouseLocation", function() return screenSize / 2 end)
 local bound: { { any } } = {}
 roblox.implementMethod("ContextActionService", "BindAction", function(_: any, name: string, f: any, _: boolean, ...: any)
@@ -787,6 +801,303 @@ for name, size in { phone = Vector2.new(812, 375), tall = Vector2.new(390, 844) 
 end
 screenSize = Vector2.new(1280, 720)
 windowNow().AbsoluteSize = screenSize - Vector2.new(0, TOP)
+
+---------------------------------------------------------------- chat, creative, the other windows
+input.PreferredInput = Enum.PreferredInput.KeyboardAndMouse
+signalOf(input, "changed PreferredInput"):Fire()
+local function press1(b: any) signalOf(b, "Activated"):Fire({ UserInputType = Enum.UserInputType.MouseButton1 }) end
+local function sentNow(kind: string): string -- all inputs of a kind, as text
+	frames(6)
+	local lines = {}
+	for _, m in all(kind) do
+		local parts = {}
+		for i, p in m do parts[i] = tostring(p) end
+		table.insert(lines, table.concat(parts, " "))
+	end
+	return table.concat(lines, ", ")
+end
+
+-- Chat
+check("bubbles are on", bubbleChat.Enabled)
+tell({ "phrases", { list = { 40, 41 } } }, { "word", { 40, "Hello!" } }, { "word", { 41, "Follow me" } })
+frames(3)
+check("says who hears what", #chatted == 1 and string.find(chatted[1], "Players on Minecraft", 1, true) ~= nil)
+tell({ "system", { text = 42 } }, { "system", { text = 43 } }, { "word", { 43, "second" } })
+frames(3)
+check("waits for texts to be checked", #chatted == 1)
+tell({ "word", { 42, "<b>Bob</b> & Al joined" } })
+frames(3)
+check("then shows them in order, as plain text", chatted[2] == "&lt;b&gt;Bob&lt;/b&gt; &amp; Al joined" and chatted[3] == "second", chatted[2])
+tell({ "system", { text = 44 } }, { "system", { text = 43 } })
+frames(60 * 9)
+check("one that never comes doesn't hold up the rest", #chatted == 4 and chatted[4] == "second")
+tell({ "spawn", { e = 60, k = "player", at = { 24, 1, 20, 0, 0 }, wide = 0.6, tall = 1.8, n = 45, u = 77 } }, { "word", { 45, "Steph" } }, { "said", { from = 45, e = 60, k = 2 } })
+frames(3)
+check("a phrase shows who said it, over their head", chatted[5] == "<b>Steph</b>: Follow me" and bubbles[1][2] == "Follow me" and bubbles[1][1].Parent.Parent == folder)
+local body = new("Part", nil)
+local figure = new("Model", workspace)
+body.Parent = figure
+figure.PrimaryPart = body
+friends[77] = { Character = figure }
+frames(3)
+check("and Roblox's own bubbles are over it too", (body.CFrame.Position - bubbles[1][1].CFrame.Position).Magnitude < 8, body.CFrame.Position)
+key(Enum.KeyCode.T)
+frames(3)
+local phraseScreen = screen("FarlandsPhrases")
+check("T opens the phrases", phraseScreen.Enabled and text("Say to everyone"))
+shoot("phrases")
+press1(slotButton(function(b) return b.Text == "Follow me" end, phraseScreen))
+check("says the one picked", sentNow("phrase") == "phrase 1" and not phraseScreen.Enabled)
+key(Enum.KeyCode.T)
+frames(3)
+press1(slotButton(function(b) return b.Text == "Hello!" end, phraseScreen))
+check("but not twice in a second", sentNow("phrase") == "")
+typingIn.IsFocused = true
+stick = Vector3.new(0, 0, -1)
+frames(40) -- until it has stopped sliding
+took("move")
+frames(6)
+local still = (took("move") or {})[4]
+frames(6)
+check("stands still while typing in the chat", (took("move") or {})[4] == still)
+typingIn.IsFocused = false
+stick = Vector3.zero
+
+-- What the server shows: titles, the line above the quick bar, levels
+tell({ "title", { title = 46, sub = 47, ticks = 40 } }, { "bar", { text = 48 } }, { "xp", { level = 12, part = 0.5 } }, { "word", { 46, "Welcome" } })
+frames(3)
+check("a title waits for both texts", not text("Welcome"))
+tell({ "word", { 47, "to the mine" } }, { "word", { 48, "Day 3" } })
+frames(3)
+check("then shows", text("Welcome") and text("to the mine") and text("Day 3") and text("12"))
+shoot("title")
+frames(60 * 4)
+check("and goes away", not text("Welcome") and not text("Day 3"))
+
+-- Entities: plain boxes, but the right size, named, and hidden when they should be
+local STUDS = loaded["StarterPlayer.StarterPlayerScripts.Farlands.Renderer"].STUDS
+local origin = bubbles[1][1].CFrame.Position -- Steph's feet, at 24, 1, 20
+local function thing(x: number, y: number, z: number): any -- the model that stands there
+	local want = origin + Vector3.new(x - 24, y - 1, z - 20) * STUDS
+	for _, m in folder:GetChildren() do
+		if m:IsA("Model") and m.PrimaryPart and (m.PrimaryPart.CFrame.Position - want).Magnitude < 0.05 then return m end
+	end
+	return nil
+end
+local function biggest(m: any): any
+	local best: any = nil
+	for _, p in m:GetChildren() do if p:IsA("Part") and p ~= m.PrimaryPart and (not best or p.Size.Y > best.Size.Y) then best = p end end
+	return best
+end
+local function seen(m: any): string
+	for _, d in m:GetDescendants() do if d:IsA("TextLabel") then return d.Text end end
+	return ""
+end
+tell({ "spawn", { e = 61, k = "cow", at = { 20, 1, 20, 0, 0 }, wide = 0.9, tall = 1.4 } }, { "spawn", { e = 62, k = "sheep", at = { 18, 1, 20, 0, 0 }, wide = 0.9, tall = 1.3 } }, { "spawn", { e = 63, k = "armor_stand", at = { 16, 1, 20, 0, 0 }, wide = 0.5, tall = 1.975 } },
+	{ "spawn", { e = 64, k = "item", at = { 14, 1, 20, 0, 0 }, wide = 0.25, tall = 0.25 } }, { "spawn", { e = 65, k = "zombie", at = { 12, 1, 20, 0, 0 }, wide = 0.6, tall = 1.95 } })
+tell({ "look", { e = 61, l = { b = 1, s = 0.5 } } }, { "look", { e = 62, l = { c = 14 } } }, { "look", { e = 63, l = { h = 1, n = 50, v = 1 } } }, { "look", { e = 64, l = { i = { "bread", 0 } } } }, { "look", { e = 65, l = { n = 50 } } }, { "word", { 50, "Shop" } })
+frames(3)
+check("a calf is half as big", math.abs(biggest(thing(20, 1, 20)).Size.Y - 0.7 * STUDS) < 0.01, biggest(thing(20, 1, 20)).Size.Y)
+local red = biggest(thing(18, 1, 20)).Color
+check("a red sheep is red", red.R > red.B * 2)
+check("hidden things show only their name", biggest(thing(16, 1, 20)) == nil and seen(thing(16, 1, 20)) == "Shop")
+check("names meant for a closer look don't show from afar", seen(thing(12, 1, 20)) == "")
+frames(20)
+if painted then
+	local icon = nil
+	for _, d in thing(14, 1, 20):GetDescendants() do if d:IsA("ImageLabel") then icon = d end end
+	check("a dropped item shows its picture", icon ~= nil and string.find(icon.ImageContent.Uri or "", "^picture") ~= nil)
+end
+local zombie = thing(12, 1, 20)
+local usual = biggest(zombie).Color
+tell({ "act", { 65, 2 } })
+frames(2)
+check("turns red when hurt", biggest(zombie).Color ~= usual)
+frames(30)
+check("for a moment", biggest(zombie).Color == usual)
+tell({ "act", { 65, 1 } }, { "act", { 65, 3 } })
+frames(30)
+check("falls over when it dies", math.abs(zombie.PrimaryPart.CFrame.UpVector.Y) < 0.1)
+
+-- Sounds
+played = {}
+tell({ "sound", { "block.wooden_door.open", { 20, 1, 20 }, 1, 1 } }, { "sound", { "entity.cow.ambient", { 20, 1, 20 }, 1, 1 } })
+frames(2)
+check("plays what it has a sound for, where it is", #played == 1 and played[1][1] == "rbxasset://sounds/action_get_up.mp3" and played[1][4]:IsA("Part"), #played)
+played = {}
+for _ = 1, 40 do tell({ "sound", { "entity.generic.explode", { 20, 1, 20 }, 4, 1 } }) end
+frames(2)
+local soundParts = 0
+for _, p in workspace:GetChildren() do if p:IsA("Part") and p:FindFirstChildOfClass("Sound") then soundParts += 1 end end
+check("never more than a few at once", #played == 40 and soundParts <= 16, soundParts)
+
+-- Creative: flying, copying, every item
+tell({ "able", { creative = true, may = true, flying = false, speed = 0.05 } }, { "stock", { s = { ["90"] = { n = "gold_block", c = 16766720, o = 1, b = 1 } }, i = { { 1, "stone", 1 }, { 2, "gold_block", 90 }, { 3, "golden_apple", 0 } } } }, { "stock", { s = {}, i = { { 4, "bread", 0 } } } }, { "teleport", { id = 20, at = { 24, 1, 24, 0, 0 } } })
+frames(20)
+check("no hearts to look at", not hud.Quick:FindFirstChild("Level").Visible)
+local function jump() down[tostring(Enum.KeyCode.Space)] = true frames(4) down = {} frames(4) end
+sent = {}
+jump()
+jump()
+check("Space twice flies", sentNow("fly") == "fly 1")
+down[tostring(Enum.KeyCode.Space)] = true
+frames(60)
+down = {}
+frames(30)
+took("move")
+frames(6)
+local high = (took("move") or {})[3]
+frames(30)
+check("up, and stays there", high > 4 and math.abs((took("move") or {})[3] - high) < 0.05, high)
+down[tostring(Enum.KeyCode.LeftShift)] = true
+frames(180)
+down = {}
+check("Shift goes down, and landing stops it", sentNow("fly") == "fly 0" and (took("move") or {})[3] == 1)
+camera.CFrame = roblox.CFrame.Angles(math.rad(-45), 0, 0)
+frames(3)
+signalOf(input, "InputBegan"):Fire({ KeyCode = Enum.KeyCode.F15, UserInputType = Enum.UserInputType.MouseButton3 }, false)
+check("the wheel's button takes the same block", string.find(sentNow("copy"), "^copy 2%d 0 2%d$") ~= nil)
+key(Enum.KeyCode.E)
+frames(20)
+local everything = windowNow().Panel.Make
+local function inList(): { any }
+	local found = {}
+	for _, d in everything:GetChildren() do if d:IsA("TextButton") and d.Visible then table.insert(found, d) end end
+	return found
+end
+check("the bag has every item", #inList() == 4, #inList())
+shoot("creative")
+local search = windowNow().Panel.Search
+search.Text = "Gold"
+signalOf(search, "changed Text"):Fire()
+frames(6)
+check("search finds them", #inList() == 2)
+focused = search
+key(Enum.KeyCode.E)
+frames(3)
+focused = nil
+check("typing an E doesn't close it", windowNow().Enabled)
+press1(inList()[1])
+frames(6)
+check("the card offers it", text("Gold block") and called("Take a stack") ~= nil)
+press1(called("Take a stack"))
+local create = sentNow("create")
+check("takes a stack into a free slot", string.find(create, "^create %d+ 2 64$") ~= nil, create)
+click(slot(0))
+frames(6)
+press1(called("Delete"))
+check("and deletes", sentNow("create") == "create 0 0 0" and shows(0) == "empty")
+press1(called("Recipes"))
+frames(6)
+check("or shows what can be made", called("All items") ~= nil and text("Mix by hand"))
+press1(called("All items"))
+key(Enum.KeyCode.E)
+tell({ "able", { creative = false, may = false, flying = false, speed = 0.05 } })
+frames(6)
+jump()
+jump()
+check("others don't fly", sentNow("fly") == "")
+all("close")
+
+-- Trading
+tell({ "window", { id = 10, kind = "merchant", size = 3 } }, { "items", { w = 0, all = true, set = { { 0, "wheat", 25, 0, 0 }, { 9, "emerald", 2, 0, 0 } } } },
+	{ "choices", { id = 10, list = { { { "wheat", 20, 0, 0 }, {}, { "emerald", 1, 0, 0 }, 0 }, { { "emerald", 3, 0, 0 }, { "book", 1, 0, 0 }, { "enchanted_book", 1, 0, 0, { e = { "Mending 1" } } }, 0 }, { { "emerald", 1, 0, 0 }, {}, { "bread", 6, 0, 1 }, 1 } } } })
+frames(20)
+local function row(n: number): any -- in a panel's list
+	local found = {}
+	for _, name in { "Trades", "Patterns", "Offers" } do
+		local list = windowNow().Panel:FindFirstChild(name)
+		if list then for _, d in list:GetChildren() do if d:IsA("TextButton") then table.insert(found, d) end end end
+	end
+	return found[n]
+end
+check("a villager's trades", text("Trade") and row(3) ~= nil and row(4) == nil and text("Sold out"))
+press1(row(1))
+frames(6)
+check("says what it costs", text("20 Wheat (you have 25)"))
+shoot("trade")
+press1(called("Trade"))
+frames(20)
+press1(called("Trade all"))
+check("trades one, or all", sentNow("pick") == "pick 10 0 1, pick 10 0 2")
+press1(row(2))
+frames(20)
+press1(called("Trade"))
+press1(row(3))
+frames(20)
+press1(called("Trade"))
+check("but not what they can't pay, or what's sold out", sentNow("pick") == "")
+
+-- Cutting stone, banners, enchanting
+tell({ "window", { id = 11, kind = "stonecutter", size = 2 } }, { "items", { w = 11, set = { { 100, "stone", 10, 1, 0 } } } }, { "choices", { id = 11, list = { { "stone_slab", 2, 0, 0 }, { "stone_stairs", 1, 0, 0 } } } })
+frames(20)
+everything = windowNow().Panel.Make
+check("what stone can become", #inList() == 2)
+press1(inList()[2])
+frames(6)
+shoot("stonecutter")
+press1(called("Make all"))
+check("cuts it", sentNow("pick") == "pick 11 1 2" and text("Stone stairs"))
+tell({ "window", { id = 12, kind = "loom", size = 4 } }, { "choices", { id = 12, list = { "stripe_top", "cross", "border" } } })
+frames(20)
+press1(row(2))
+frames(6)
+shoot("loom")
+press1(called("Make 1"))
+check("a pattern for a banner", sentNow("pick") == "pick 12 1 1" and text("Stripe top"))
+tell({ "xp", { level = 9, part = 0 } }, { "window", { id = 13, kind = "enchantment", size = 2 } }, { "items", { w = 13, set = { { 100, "iron_sword", 1, 0, 0 }, { 101, "lapis_lazuli", 2, 0, 0 } } } }, { "choices", { id = 13, list = { { 3, "Sharpness", 1 }, { 8, "Unbreaking", 2 }, { 15, "Looting", 1 } } } })
+frames(20)
+check("offers with what they need", text("Sharpness 1") and text("needs level 15") and text("You're at level 9"))
+press1(row(2))
+frames(6)
+shoot("enchant")
+press1(called("Enchant"))
+frames(20)
+press1(row(3))
+frames(6)
+press1(called("Enchant"))
+check("enchants, if they have the levels and the lapis", sentNow("pick") == "pick 13 1 0")
+
+-- A beacon, a book, a name
+tell({ "window", { id = 14, kind = "beacon", size = 1 } }, { "progress", { id = 14, values = { 2, 0, 0 } } }, { "items", { w = 14, set = { { 100, "iron_ingot", 1, 0, 0 } } } })
+frames(20)
+press1(called("Strength"))
+press1(called("Haste"))
+frames(6)
+shoot("beacon")
+press1(called("Start"))
+check("a beacon does what its size allows", sentNow("power") == "power 14 2 0")
+tell({ "window", { id = 15, kind = "lectern", size = 1 } }, { "book", { id = 15, page = 0, of = 3, text = 80, title = 81 } }, { "word", { 80, "Once upon a time" } }, { "word", { 81, "The old mine" } })
+frames(20)
+check("a book on a lectern", text("Once upon a time") and text("The old mine") and text("1 of 3"))
+shoot("lectern")
+press1(called("Next"))
+press1(called("Back"))
+press1(called("Take book"))
+check("turns, and can be taken", sentNow("page") == "page 15 1" and sentNow("pick") == "pick 15 0 0")
+key(Enum.KeyCode.E)
+frames(6)
+tell({ "book", { id = 0, page = 0, of = 1, text = 82 } }, { "word", { 82, "Dear diary" } })
+frames(20)
+check("a book in the hand", windowNow().Enabled and text("Dear diary") and called("Take book") == nil)
+key(Enum.KeyCode.E)
+frames(6)
+key(Enum.KeyCode.E)
+frames(20)
+check("then the bag is the bag again", text("Mix by hand") and not text("Dear diary"))
+key(Enum.KeyCode.E)
+all("close")
+tell({ "window", { id = 16, kind = "anvil", size = 3 } }, { "items", { w = 16, set = { { 100, "iron_sword", 1, 0, 0 } } } })
+frames(20)
+windowNow().Panel.Name = "Panel"
+local nameBox = nil
+for _, d in windowNow().Panel:GetChildren() do if d:IsA("TextBox") then nameBox = d end end
+nameBox.Text = "Biter"
+press1(called("Name it"))
+check("an anvil gives names", sentNow("name") == "name 16 Biter")
+shoot("anvil")
+tell({ "window", { id = 0 } })
+frames(6)
 
 -- Bad moments
 key(Enum.KeyCode.E)

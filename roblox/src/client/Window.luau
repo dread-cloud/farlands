@@ -1,6 +1,6 @@
 --!strict
--- The bag, and whatever is open next to it: a chest, a furnace, a list of things to make. What clicks do is up to
--- shared/Bag; how it looks is up to first/Theme. Yours is on the right, the rest on the left (or above, on a tall screen).
+-- The bag, and whatever is open next to it: a chest, a furnace, a list of things to make. Screens with more to them,
+-- like trading, are in Panels. What clicks do is up to shared/Bag; how it looks is up to first/Theme. Yours is on the right, the rest on the left (or above, on a tall screen).
 --   Mouse:   click picks up and puts down, right click takes half or puts one, Shift-click sends across, or drag
 --   Touch:   tap an item, then tap where it goes (or again to send it across); hold for half; or drag
 --   Gamepad: A picks up and puts down, X half or one, Y sends across, B closes
@@ -16,6 +16,7 @@ local Icons = require(Shared.Icons)
 local Recipes = require(Shared.Recipes)
 local World = require(Shared.World)
 local IconSheet = require(script.Parent.IconSheet)
+local Panels = require(script.Parent.Panels)
 local SlotView = require(script.Parent.SlotView)
 local Theme = require(ReplicatedFirst:WaitForChild("Farlands"):WaitForChild("Theme")) :: any
 local make = SlotView.make
@@ -26,6 +27,8 @@ local HOLD = 0.45 -- seconds of holding a finger down for half
 type Place = { slot: number, view: SlotView.View, x: number, y: number, size: number } -- where, on the panel
 type Press = { place: Place, input: any, at: number, x: number, y: number, right: boolean, touch: boolean, done: boolean }
 type Does = { send: (...any) -> (), open: () -> (), closed: () -> (), device: () -> string } -- open: the player asked for their bag
+
+type Source = { count: number, at: (number) -> ({ any }?, boolean?, number?) } -- a list of pictures: each item, whether it's faded, and its number
 
 local Window = {}
 Window.__index = Window
@@ -44,6 +47,7 @@ local SPOTS: { [string]: { Spot } } = {
 local TITLES: { [string]: string } = {
 	bag = "Bag", crafting = "Workbench", furnace = "Furnace", blast_furnace = "Blast furnace", smoker = "Smoker", hopper = "Hopper", shulker_box = "Travel box",
 	generic_3x3 = "Launcher", crafter_3x3 = "Auto maker", anvil = "Repair", grindstone = "Grindstone", cartography_table = "Map table", smithing = "Upgrades", brewing_stand = "Brewing",
+	merchant = "Trade", stonecutter = "Cut stone", loom = "Banners", enchantment = "Enchant", beacon = "Beacon", lectern = "Book", book = "Book",
 }
 local WEAR = { { 39, "Head" }, { 38, "Body" }, { 37, "Legs" }, { 36, "Feet" }, { 40, "Other hand" } }
 
@@ -59,7 +63,10 @@ function Window.new(bag: Bag.Bag, recipes: Recipes.Recipes, world: World.World, 
 		visible = false, back = back, gui = gui, ghost = ghost, panel = nil :: any, built = "", dirty = false, wait = 0,
 		places = {} :: { Place }, size = 0, corner = Vector2.zero, whole = Vector2.zero,
 		hover = nil :: Place?, press = nil :: Press?,
-		list = {} :: { Recipes.Entry }, cells = {} :: { { view: SlotView.View, entry: Recipes.Entry? } }, scroll = nil :: any, chosen = nil :: number?,
+		list = {} :: { Recipes.Entry }, cells = {} :: { { view: SlotView.View, id: number? } }, scroll = nil :: any, chosen = nil :: number?,
+		source = nil :: Source?, picked = nil :: number?, rows = {} :: { [number]: any }, rowsKey = "",
+		choices = {} :: { any }, book = nil :: any, level = 0, creative = false, making = false, stock = {} :: { any }, search = nil :: any,
+		found = {} :: { any }, wanted = "", wantedOf = -1, first = 0, second = 0,
 		card = nil :: any, bars = {} :: { [string]: any }, nextMake = 0,
 	}, Window)
 	self:listen()
@@ -80,8 +87,18 @@ local function button(parent: any, text: string, main: boolean, does: () -> ()):
 	return b
 end
 
+-- What's on the left
+function Window.kind(self: Window): string
+	local w = self.bag.window
+	if w.id == 0 and self.book then return "book" end
+	return if w.kind == "bag" and self.creative and not self.making then "creative" else w.kind
+end
+
 function Window.title(self: Window): string
 	local w = self.bag.window
+	local book = self.book
+	if book and book.title then return self.words[book.title] or "Book" end
+	if self:kind() == "book" then return "Book" end
 	local own = w.title and self.words[w.title]
 	return own or TITLES[w.kind] or "Storage"
 end
@@ -129,29 +146,29 @@ local function makeList(self: Window, x: number, y: number, c: number, rows: num
 	local scroll = make("ScrollingFrame", self.panel, { Name = "Make", Position = UDim2.fromOffset(x - 3, y - 3), Size = UDim2.fromOffset(step * 9 + 6, tall + 6), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = Theme.quiet, ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new() })
 	self.scroll = scroll
 	for i = 1, (math.ceil(rows) + 1) * 9 do
-		local cell = { view = SlotView.new(scroll, c, Theme.slot), entry = nil :: Recipes.Entry? }
+		local cell = { view = SlotView.new(scroll, c, Theme.slot), id = nil :: number? }
 		cell.view.button.Activated:Connect(function()
-			local e = cell.entry
-			if not e then return end
-			if self.chosen == e.id and self.does.device() ~= "touch" then self:make(false) end
-			self.chosen = e.id
-			self.bag.held = nil
-			self.dirty = true
+			if cell.id then self:pick(cell.id) end
 		end)
 		self.cells[i] = cell
 	end
 	scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function() self:showList() end)
 end
 
+local TOOLS: Panels.Tools = { label = label, button = button, place = place, grid = gridOf, list = makeList }
+local BUTTONS = { "make", "makeAll", "across", "half", "one", "drop", "delete" }
+
 local function build(self: Window)
 	local whole: Vector2 = self.gui.AbsoluteSize
 	local w = self.bag.window
-	local key = `{w.kind} {w.size} {whole}`
+	local kind = self:kind()
+	local key = `{kind} {w.kind} {w.size} {whole} {self.creative}`
 	if key == self.built then return end
 	self.built, self.whole = key, whole
 	if self.panel then self.panel:Destroy() end
 	self.places, self.cells, self.bars = {}, {}, {}
 	self.scroll, self.hover, self.press = nil, nil, nil
+	self.source, self.picked, self.rows, self.rowsKey, self.search = nil, nil, {}, "", nil
 
 	local step = 1 + Theme.gap
 	local wide, tall = 9 * step - Theme.gap, 7.35 -- one side, in slots
@@ -170,7 +187,16 @@ local function build(self: Window)
 
 	-- Left: what's open
 	local x, y, text = PAD, head, c * 0.38
-	if w.kind == "bag" or w.kind == "crafting" then
+	if w.kind == "bag" and self.creative and kind ~= "book" then
+		local swap = button(self.panel, if self.making then "All items" else "Recipes", false, function()
+			self.making = not self.making
+			self:show()
+		end)
+		swap.Visible, swap.TextSize, swap.Size, swap.Position = true, c * 0.3, UDim2.fromOffset(c * 2, head * 0.7), UDim2.fromOffset(PAD + across - c * 2, head * 0.12)
+	end
+	if Panels[kind] then
+		Panels[kind].build(self, TOOLS, x, y, across, down, c)
+	elseif w.kind == "bag" or w.kind == "crafting" then
 		local bench = w.kind == "crafting"
 		if not bench then
 			for i, wear in WEAR do
@@ -214,6 +240,17 @@ local function build(self: Window)
 			bar("fuel", 0, 2.52, 1.4, Theme.bad)
 		end
 		self.bars.note = label(self.panel, x, y + 5 * c, across, text, "")
+		if w.kind == "anvil" then
+			local box = make("TextBox", self.panel, { Name = "Name", Position = UDim2.fromOffset(x + c * 0.8, y + c * 3.9), Size = UDim2.fromOffset(c * 5, c * 0.8), BackgroundColor3 = Theme.slot, BorderSizePixel = 0, Font = Theme.font, TextSize = c * 0.36, TextColor3 = Theme.text, PlaceholderText = "New name", PlaceholderColor3 = Theme.quiet, Text = "", ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left })
+			self.bars.name = box
+			make("UIPadding", box, { PaddingLeft = UDim.new(0, c * 0.25) })
+			make("UICorner", box, { CornerRadius = UDim.new(0.25, 0) })
+			local go = button(self.panel, "Name it", false, function()
+				local name = string.gsub(box.Text, "%c", "")
+				if (utf8.len(name) or 99) <= 50 and self.bag:get(THEIRS) then self.does.send("name", self.bag.window.id, name) end
+			end)
+			go.Visible, go.TextSize, go.Position, go.Size = true, c * 0.32, UDim2.fromOffset(x + c * 6, y + c * 3.9), UDim2.fromOffset(c * 2, c * 0.8)
+		end
 	else
 		local count = w.size
 		local wideGrid = if count % 9 == 0 and w.kind ~= "generic_3x3" and w.kind ~= "crafter_3x3" then 9 elseif count == 9 then 3 else 5
@@ -238,15 +275,16 @@ local function build(self: Window)
 	end
 	self.card = {
 		view = view, name = name, about = about, needs = needs, wide = across,
-		make = button(card, "Make 1", true, function() self:make(false) end),
-		makeAll = button(card, "Make all", false, function() self:make(true) end),
+		make = button(card, "Make 1", true, function() self:take(false) end),
+		makeAll = button(card, "Make all", false, function() self:take(true) end),
+		delete = button(card, "Delete", false, function() self:act(function(b, now) return if b.held then b:delete(b.held.slot, now) else {} end) end),
 		across = button(card, "Send across", true, function() self:act(function(b, now) return if b.held then b:quick(b.held.slot, now) else {} end) end),
 		half = button(card, "Half", false, function() self:how("half") end),
 		one = button(card, "One", false, function() self:how("one") end),
 		drop = button(card, "Drop", false, function() self:act(function(b, now) return if b.held then b:throw(b.held.slot, true, now) else {} end) end),
 	}
-	for _, b in { "make", "makeAll", "across", "half", "one", "drop" } do
-		self.card[b].Size = UDim2.fromOffset(c * (if b == "across" then 2.6 elseif b == "make" or b == "makeAll" then 2 else 1.5), c * 0.6)
+	for _, b in BUTTONS do
+		self.card[b].Size = UDim2.fromOffset(c * (if b == "across" then 2.4 elseif b == "make" or b == "makeAll" then 2 else 1.5), c * 0.6)
 		self.card[b].TextSize = c * 0.3
 	end
 	y += down - c * (4 * step + 0.2)
@@ -267,18 +305,24 @@ function Window.showList(self: Window)
 	if not scroll then return end
 	local step = self.size * (1 + Theme.gap)
 	local first = math.max(0, scroll.CanvasPosition.Y // step)
+	local source = self.source
 	for i, cell in self.cells do
 		local n = first * 9 + i
-		local entry = self.list[n]
-		cell.entry = entry
-		cell.view.button.Visible = entry ~= nil
-		if entry then
+		local item: { any }?, faded: boolean?, id: number? = nil, nil, nil
+		if source and n <= source.count then item, faded, id = source.at(n) end
+		cell.id = id
+		cell.view.button.Visible = item ~= nil
+		if item then
 			cell.view.button.Position = UDim2.fromOffset((n - 1) % 9 * step + 3, (n - 1) // 9 * step + 3)
-			local o = entry.recipe.o
-			SlotView.show(cell.view, self.icons, { o[1], o[2], o[3] }, self.world.looks, entry.times == 0 or entry.big)
-			SlotView.mark(cell.view, entry.id == self.chosen)
+			SlotView.show(cell.view, self.icons, item, self.world.looks, faded)
+			SlotView.mark(cell.view, id == self.chosen or id == self.picked)
 		end
 	end
+end
+
+local function offer(self: Window): Panels.Offer?
+	local panel = Panels[self:kind()]
+	return if self.picked and panel and panel.offer and not self.bag.held then panel.offer(self) else nil
 end
 
 local function showCard(self: Window)
@@ -291,7 +335,8 @@ local function showCard(self: Window)
 			if e.id == self.chosen then entry = e end
 		end
 	end
-	if entry then item = nil end
+	local deal = offer(self)
+	if entry or deal then item = nil end
 	local touch = self.does.device() == "touch"
 	local shown = {}
 	if entry then
@@ -303,10 +348,15 @@ local function showCard(self: Window)
 		else
 			shown = { "make", "makeAll" }
 		end
+	elseif deal then
+		SlotView.show(card.view, self.icons, deal.item, looks)
+		card.name.Text = deal.name
+		shown = if deal.all then { "make", "makeAll" } elseif deal.main then { "make" } else {}
 	elseif item then
 		SlotView.show(card.view, self.icons, item, looks)
 		card.name.Text = self:itemName(item)
 		if held and touch then shown = { "across", "half", "one", "drop" } end
+		if held and self:kind() == "creative" then shown = if touch then { "half", "one", "drop", "delete" } else { "delete" } end
 	else
 		SlotView.show(card.view, nil, nil, looks)
 		card.name.Text = ""
@@ -314,6 +364,8 @@ local function showCard(self: Window)
 	local lines: { string } = {}
 	if entry then
 		if entry.big then table.insert(lines, "\nNeeds a workbench: put one down and use it.") end
+	elseif deal then
+		if deal.text then table.insert(lines, deal.text) end
 	elseif item then
 		local more = item[5] or {}
 		if held and held.half then table.insert(lines, `Holding {(item[2] + 1) // 2} of {item[2]}`) elseif item[2] > 1 then table.insert(lines, `{item[2]} here`) end
@@ -328,8 +380,8 @@ local function showCard(self: Window)
 	else
 		table.insert(lines, "Click to pick up and put down. Right click for half, or one at a time. Shift-click sends it across.")
 	end
-	local help = entry == nil and item == nil -- nothing to picture: the text has the whole card
-	card.view.button.Visible = not help
+	local help = entry == nil and item == nil and deal == nil -- nothing to picture: the text has the whole card
+	card.view.button.Visible = not help and (deal == nil or deal.item ~= nil)
 	card.about.Text = table.concat(lines, "\n")
 	card.about.Position = UDim2.fromOffset(self.size * (if help then 0.3 else 1.45), self.size * (if help then 0.3 else 0.56))
 	card.about.Size = UDim2.fromOffset(card.wide - self.size * (if help then 0.6 else 1.6), self.size * (if help then 1.5 else 0.74))
@@ -351,7 +403,7 @@ local function showCard(self: Window)
 		end
 	end
 	local at = self.size * 1.45
-	for _, b in { "make", "makeAll", "across", "half", "one", "drop" } do
+	for _, b in BUTTONS do
 		local on = table.find(shown, b) ~= nil
 		card[b].Visible = on
 		if on then
@@ -359,10 +411,11 @@ local function showCard(self: Window)
 			at += card[b].Size.X.Offset + self.size * 0.12
 		end
 	end
-	local can = entry ~= nil and entry.times > 0
+	local can = if deal then deal.can == true else entry ~= nil and entry.times > 0
+	card.make.Text = if deal then deal.main or "" else "Make 1"
 	card.make.BackgroundTransparency = if can then 0 else 0.6
 	card.makeAll.BackgroundTransparency = if can then 0 else 0.6
-	card.makeAll.Text = if entry and entry.times > 1 then `All ({entry.times * entry.recipe.o[2]})` else "Make all"
+	card.makeAll.Text = if deal then deal.all or "" elseif entry and entry.times > 1 then `All ({entry.times * entry.recipe.o[2]})` else "Make all"
 	card.half.BackgroundColor3 = if held and held.half then Theme.good else Theme.button
 	card.one.BackgroundColor3 = if held and held.one then Theme.good else Theme.button
 end
@@ -385,9 +438,20 @@ function Window.refresh(self: Window)
 		SlotView.show(p.view, self.icons, item, self.world.looks, held ~= nil and held.slot == p.slot and not held.half and not held.one)
 		SlotView.mark(p.view, held ~= nil and held.slot == p.slot)
 	end
-	if self.scroll then
+	local panel = Panels[self:kind()]
+	if panel then
+		if panel.show then panel.show(self) end
+	elseif self.scroll then
 		self.list = self.recipes:list(bag:stock(), bag.window.kind == "crafting")
-		self.scroll.CanvasSize = UDim2.fromOffset(0, math.ceil(#self.list / 9) * self.size * (1 + Theme.gap) + 6)
+		local list = self.list
+		self.source = { count = #list, at = function(n: number)
+			local entry = list[n]
+			local o = entry.recipe.o
+			return { o[1], o[2], o[3] }, entry.times == 0 or entry.big, entry.id
+		end }
+	end
+	if self.scroll and self.source then
+		self.scroll.CanvasSize = UDim2.fromOffset(0, math.ceil(self.source.count / 9) * self.size * (1 + Theme.gap) + 6)
 		self:showList()
 	end
 	local v = bag.values
@@ -424,8 +488,36 @@ function Window.act(self: Window, what: (Bag.Bag, number) -> { { any } })
 	self.dirty = true
 end
 
+-- Something in a list on the left. Doing it again, except with a finger, does what the card's first button does.
+function Window.pick(self: Window, id: number)
+	local again = self.does.device() ~= "touch"
+	self.bag.held = nil
+	if Panels[self:kind()] then
+		if self.picked == id and again then self:take(false) end
+		self.picked = id
+	else
+		if self.chosen == id and again then self:make(false) end
+		self.chosen = id
+	end
+	self.dirty = true
+end
+
+function Window.take(self: Window, all: boolean)
+	local deal = offer(self)
+	if not deal then
+		self:make(all)
+		return
+	end
+	local now = os.clock()
+	if not deal.can or now < self.nextMake then return end
+	self.nextMake = now + 0.15
+	deal.does(all)
+	self.dirty = true
+end
+
 function Window.click(self: Window, p: Place, how: Bag.Click)
 	self.chosen = nil
+	self.picked = nil
 	self:act(function(bag, now) return bag:click(p.slot, how, now) end)
 end
 
@@ -478,7 +570,7 @@ local function released(self: Window, input: any)
 		self:click(from, { right = press.right, touch = press.touch, quick = not press.touch and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) })
 	elseif to and (to.slot < THEIRS or not self.bag.window.menu) and (from.slot < THEIRS or not self.bag.window.menu) then
 		local target = to.slot
-		self.chosen = nil
+		self.chosen, self.picked = nil, nil
 		self:act(function(bag, now)
 			local held = bag.held
 			local half = held ~= nil and held.half and press.done
@@ -503,6 +595,7 @@ function Window.listen(self: Window)
 			if key == Enum.KeyCode.E and not used then self.does.open() end
 			return
 		end
+		if UserInputService:GetFocusedTextBox() then return end -- typing a name, or looking for something
 		local over = self.hover
 		local number = key.Value - Enum.KeyCode.One.Value
 		if key == Enum.KeyCode.E then self:close()
@@ -520,7 +613,9 @@ end
 -- With no window from the server, it's the player's own bag.
 function Window.show(self: Window)
 	build(self)
-	self.chosen = nil
+	self.chosen, self.picked = nil, nil
+	self.first, self.second = 0, 0
+	if self.bars.name then self.bars.name.Text = "" end
 	if self.scroll then self.scroll.CanvasPosition = Vector2.zero end
 	self:refresh()
 	if self.visible then return end
@@ -556,6 +651,7 @@ end
 -- The player closes it
 function Window.close(self: Window)
 	if not self.visible then return end
+	self.book = nil
 	self:act(function(bag) return bag:close() end)
 	self:hide()
 end

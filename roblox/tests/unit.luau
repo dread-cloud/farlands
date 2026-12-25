@@ -16,6 +16,8 @@ local Touch = require("../src/shared/Touch")
 local Words = require("../src/shared/Words")
 local World = require("../src/shared/World")
 
+local serde = require("@lune/serde")
+
 local passed = 0
 local function check(name: string, ok: any, detail: any?)
 	if not ok then error(`FAILED: {name}{if detail ~= nil then ` ({detail})` else ""}`, 0) end
@@ -121,6 +123,51 @@ check("out of reach", Aim.find(w, { 0.5, 2.62, -4.5 }, { 0, 0, 1 }, 4.5) == nil)
 w:set(0, 2, 2, 4)
 check("aims through water", (Aim.find(w, { 0.5, 2.62, 0.5 }, { 0, 0, 1 }, 4.5) :: any).z == 4)
 
+-- Flying, climbing, effects
+local air = flat()
+air:addLooks({ ["7"] = { n = "ladder", c = 0, b = { 0, 0, 0, 3, 16, 16 } }, ["8"] = { n = "cobweb", c = 0, b = 0 }, ["9"] = { n = "soul_sand", c = 0, o = 1, b = 1 } })
+local PACE = { speed = 0.1, fly = 0.05 }
+local function go(from: any, change: any, ticks: number, pace: any?): any
+	local s = from
+	for _ = 1, ticks do s = Physics.step(s, input(change), air, pace or PACE) end
+	return s
+end
+local up = Physics.start({ x = 8.5, y = 1, z = 8.5 })
+local flown = go(up, { flying = true, jump = true }, 40)
+check("flies up at 7.5 blocks a second", near(flown.position.y - go(up, { flying = true, jump = true }, 20).position.y, 7.5, 0.1), flown.position.y)
+local hanging = go(flown, { flying = true }, 40)
+check("and hangs there", near(go(hanging, { flying = true }, 40).position.y, hanging.position.y, 0.001))
+hanging = go(go(Physics.start({ x = 2.5, y = 1, z = -14.5 }), { flying = true, jump = true }, 40), { flying = true }, 40)
+local ahead = go(hanging, { flying = true, forward = 1 }, 60)
+local further = go(ahead, { flying = true, forward = 1 }, 5)
+check("10.9 blocks a second forward", near((further.position.z - ahead.position.z) * 4, 10.9, 0.15), (further.position.z - ahead.position.z) * 4)
+check("twice that when sprinting", (go(hanging, { flying = true, forward = 1, sprint = true }, 20).position.z - hanging.position.z) > (go(hanging, { flying = true, forward = 1 }, 20).position.z - hanging.position.z) * 1.9)
+check("lands", go(flown, { flying = true, sneak = true }, 60).onGround)
+check("falls when it stops flying", go(hanging, {}, 60).position.y < hanging.position.y - 5)
+for y = 1, 8 do air:set(8, y, 8, 7) end
+local foot = Physics.start({ x = 8.6, y = 1, z = 8.5 })
+local climbed = go(foot, { jump = true }, 40)
+check("climbs a ladder", near(climbed.position.y - go(foot, { jump = true }, 20).position.y, 2.35, 0.1), climbed.position.y)
+check("sneaking holds on", near(go(go(climbed, { sneak = true }, 5), { sneak = true }, 40).position.y, go(climbed, { sneak = true }, 5).position.y, 0.01))
+local slid = go(climbed, {}, 20)
+check("lets go slowly", climbed.position.y - slid.position.y < 3.2 and climbed.position.y - slid.position.y > 1, climbed.position.y - slid.position.y)
+local open = Physics.start({ x = 2.5, y = 1, z = 2.5 })
+local function top(pace: any): number
+	local s, best = open, 0
+	for _ = 1, 30 do
+		s = Physics.step(s, input({ jump = true }), air, pace)
+		best = math.max(best, s.position.y - 1)
+	end
+	return best
+end
+check("jump boost jumps higher", near(top(PACE), 1.25, 0.01) and near(top({ speed = 0.1, fly = 0.05, jump_boost = 2 }), 2.52, 0.05), top({ speed = 0.1, fly = 0.05, jump_boost = 2 }))
+check("speed walks faster", (go(open, { forward = 1 }, 40, { speed = 0.14, fly = 0.05 }).position.z - 2.5) > (go(open, { forward = 1 }, 40).position.z - 2.5) * 1.3)
+check("levitation lifts", go(open, {}, 100, { speed = 0.1, fly = 0.05, levitation = 1 }).position.y > 4)
+local dropped = Physics.start({ x = 2.5, y = 40, z = 2.5 })
+check("slow falling", go(dropped, {}, 40, { speed = 0.1, fly = 0.05, slow_falling = 1 }).position.y > 32 and go(dropped, {}, 40).position.y < 10, go(dropped, {}, 40, { speed = 0.1, fly = 0.05, slow_falling = 1 }).position.y)
+air:set(2, 1, 5, 8)
+check("a cobweb holds", (go(Physics.start({ x = 2.5, y = 1, z = 5.5 }), { forward = 1 }, 20).position.z - 5.5) < 0.6)
+
 -- Mesher: every visible block covered once, nothing else
 w = flat()
 for i, p in { { 2, 1, 2, 1 }, { 3, 1, 2, 1 }, { 2, 2, 2, 1 }, { 8, 1, 8, 2 }, { 9, 1, 9, 5 } } do
@@ -209,6 +256,48 @@ r:event({ t = "world", p = "3", w = "b", e = 3 })
 kinds("3")
 r:event({ t = "spawn", w = "a", e = 9, k = "cow", at = { 0, 0, 0, 0, 0 } })
 check("other worlds don't see it", kinds("3") == "")
+
+-- What entities look like, sounds, phrases and the list of every item
+local function told(player: string): string
+	local out = {}
+	for _, l in log do if l[1] == player then table.insert(out, `{l[2]}:{if l[2] == "chunk" then "" else serde.encode("json", l[3])}`) end end
+	log = {}
+	return table.concat(out, " ")
+end
+log = {}
+r = Replicator.new(function(player, kind, payload) table.insert(log, { player, kind, payload }) end, 4)
+r:event({ t = "states", s = LOOKS })
+r:event({ t = "phrases", list = { 1, 2 } })
+r:event({ t = "world", p = "1", w = "a", e = 1 })
+check("phrases for everyone who joins", string.find(told("1"), "phrases:", 1, true) ~= nil)
+r:event({ t = "teleport", p = "1", id = 1, at = { 8, 1, 8, 0, 0 } })
+r:event({ t = "chunk", w = "a", x = 0, z = 0, s = { FLOOR } })
+r:step("1", 10)
+r:event({ t = "spawn", w = "a", e = 9, k = "cow", at = { 5, 1, 5, 0, 0 } })
+r:event({ t = "look", w = "a", e = 9, l = { b = 1 } })
+r:event({ t = "act", w = "a", e = 9, a = 2 })
+local heard = told("1")
+check("a look and a blow reach those who see it", string.find(heard, "look:", 1, true) ~= nil and string.find(heard, "act:[9,2]", 1, true) ~= nil, heard)
+r:event({ t = "world", p = "2", w = "a", e = 2 })
+r:event({ t = "teleport", p = "2", id = 1, at = { 8, 1, 8, 0, 0 } })
+r:step("2", 10)
+heard = told("2")
+check("someone who comes later sees how it looks", string.find(heard, "spawn:", 1, true) ~= nil and string.find(heard, "look:", 1, true) ~= nil, heard)
+r:moved("2", 200, 1, 8)
+told("2")
+r:event({ t = "sound", w = "a", n = "entity.cow.hurt", at = { 5, 1, 5 }, v = 1, r = 1 })
+check("a sound is heard nearby only", string.find(told("1"), "sound:", 1, true) ~= nil)
+r:event({ t = "sound", w = "a", n = "entity.cow.hurt", at = { 5, 1, 5 }, v = 1, r = 1 })
+check("not far off", told("2") == "")
+r:event({ t = "stock", i = { { 1, "stone", 1 } }, s = {} })
+check("the list of items is only for creative players", told("1") == "")
+r:event({ t = "able", p = "1", creative = true, may = true, flying = false, speed = 0.05 })
+heard = told("1")
+check("who get all of it", string.find(heard, "stock:", 1, true) ~= nil and string.find(heard, "able:", 1, true) ~= nil, heard)
+r:event({ t = "stock", i = { { 2, "dirt", 2 } }, s = {} })
+r:event({ t = "able", p = "1", creative = true, may = true, flying = true, speed = 0.05 })
+heard = told("1")
+check("once", select(2, string.gsub(heard, "stock:", "")) == 1, heard)
 
 -- Depths: a chunk with ground in section 0 and two sections of rock below it
 local ROCK = { p = { 1 }, d = "gCAA" }
@@ -357,6 +446,11 @@ check("hit, eat, drop, swap", Inputs.check({ "hit", 2 ^ 31 - 1 }) and Inputs.che
 check("and not nonsense", not Inputs.check({ "hit", -1 }) and not Inputs.check({ "hit", 1.5 }) and not Inputs.check({ "drop", 2 }) and not Inputs.check({ "swap", 1 }))
 check("chests answer a click, stone doesn't", Aim.answers("ender_chest") and Aim.answers("oak_door") and not Aim.answers("iron_door") and not Aim.answers("stone"))
 
+for _, i in { { "fly", 1 }, { "phrase", 15 }, { "pick", 4, 2, 1 }, { "power", 4, 2, 6 }, { "page", 4, 12 }, { "create", 5, 900, 64 }, { "create", 5, 0, 0 }, { "copy", -5, 64, 1000 }, { "name", 4, "Büchse" }, { "name", 4, "" } } :: { { any } } do check(i[1] .. " is an input", Inputs.check(i)) end
+for _, i in { { "fly", 2 }, { "phrase", -1 }, { "phrase", 999 }, { "pick", 4, 2, 3 }, { "power", 4, 2, 7 }, { "page", 4, -1 }, { "create", 5, 900, 100 }, { "copy", 0.5, 64, 0 }, { "name", 4, string.rep("a", 51) }, { "name", 4, "two\nlines" }, { "name", 4, "\u{A7}4red" }, { "name", 4, 5 }, { "name", "4", "x" }, { "name", 4, "\255" }, { "command", "op me" } } :: { { any } } do
+	check(i[1] .. " with nonsense isn't", not Inputs.check(i), i[2])
+end
+
 -- The bag: what a click sends, and what it shows until the server answers
 local function said(inputs: { { any } }): string
 	local out = {}
@@ -414,6 +508,12 @@ check("a menu's items are buttons, whatever's there", said(bag:click(104, {}, 0)
 for _, i in { { "press", 4, 104, 0 }, { "quick", 0, 9 }, { "carry", 0, 9, 10, 2 }, { "throw", 0, 9, 1 }, { "make", 0, 812, 1 }, { "close", 0 } } :: { { any } } do check(i[1] .. " is an input", Inputs.check(i)) end
 for _, i in { { "press", 4, 104, 2 }, { "quick", 0, -1 }, { "quick", 0, 1.5 }, { "quick", 0 }, { "carry", 0, 9, 10, 3 }, { "carry", 0, 9, "10", 0 }, { "throw", 0, 1e9, 1 }, { "make", 0, -1, 0 }, { "close" }, { "close", 0 / 0 } } :: { { any } } do check(i[1] .. " with nonsense isn't", not Inputs.check(i)) end
 
+bag = filled()
+check("a creative player takes things into a free slot", said(bag:create({ 7, "gold_block", 90 }, 64, 0)) == "create 0 7 64" and has(0) == "gold_block 64")
+check("then the next", said(bag:create({ 8, "bread", 0 }, 1, 0)) == "create 1 8 1")
+bag:click(9, {}, 0)
+check("and gets rid of them", said(bag:delete(9, 0)) == "create 9 0 0" and has(9) == "-" and bag.held == nil and said(bag:delete(9, 0)) == "" and said(bag:delete(100, 0)) == "")
+
 -- What can be made
 local known = Recipes.new()
 known:add({
@@ -446,6 +546,13 @@ check("until it's through", through[e.set[2][6].n] == "****" and words.texts[e.s
 for _, n in { { t = "window", title = "shop" }, { t = "spawn", n = "Rex" }, { t = "left", reason = "go away" } } :: { any } do
 	words:hide(n)
 	check("nor a " .. n.t, type(n.title or n.n or n.reason) == "number")
+end
+local talked = { { t = "system", text = "a" }, { t = "bar", text = "b" }, { t = "title", title = "c", sub = "d" }, { t = "said", from = "Al", e = 3, k = 1 }, { t = "book", id = 4, text = "e", by = "Al" }, { t = "phrases", list = { "Hi", "Bye" } }, { t = "look", e = 3, l = { n = "Rex" } }, { t = "choices", id = 4, kind = "merchant", list = { { { "stick", 1, 0, 0 }, {}, { "stick", 1, 0, 0, { n = "Magic" } }, 0 } } } } :: { any }
+for _, n in talked do
+	words:hide(n)
+	local rest = serde.encode("json", n)
+	for _, text in { "a", "b", "c", "d", "e", "Al", "Hi", "Bye", "Rex", "Magic" } do check(`{n.t} has no text left in it`, not string.find(rest, `"{text}"`, 1, true) or text == "e", rest) end
+	check(`{n.t} lists its texts`, #n.words >= 1)
 end
 clean = nil
 local first = words:id("later")

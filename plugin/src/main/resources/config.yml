@@ -14,3 +14,19 @@ view-distance: 4
 
 max-roblox-servers: 10
 max-players-per-roblox-server: 50
+
+# Roblox doesn't allow games to carry conversations around its own chat, so what players type isn't passed on
+# between Minecraft and Roblox. These work on both sides: a Roblox player picks one from a list, and Roblox
+# players see it when a Minecraft player types exactly this. 24 at most.
+phrases: ["Hi!", "Yes", "No", "Thanks!", "Sorry!", "Help!", "Follow me", "Wait here", "Come here", "Look out!", "Good job!", "Want to trade?", "Let's build", "Let's mine", "On my way", "Bye!"]
+
+# Tell Minecraft players about that the first time they chat while Roblox players are on.
+explain-chat: true
+
+# Commands Roblox players can't use, because they send what someone typed to other players. Aliases are found
+# by themselves. Add those of your plugins.
+blocked-commands: [msg, tell, w, whisper, m, pm, dm, t, r, reply, say, me, teammsg, tm, mail, broadcast, bc, announce, shout, helpop, ac, staffchat, sc, tellraw, title]
+
+# Roblox players see what the server says: joins, deaths, plugin messages. Not if it matches one of these
+# (regular expressions). Use it if your chat plugin's own messages still get through.
+hidden-messages: []

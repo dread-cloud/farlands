@@ -26,7 +26,7 @@ import java.util.zip.GZIPOutputStream;
  * every player on that Roblox server did, and answers with what changed (docs/protocol.md).
  */
 public final class Gateway implements AutoCloseable {
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
 
     public record Settings(String bind, int port, String secret, int maxHosts, int maxPlayersPerHost) {
         public Settings {
@@ -52,6 +52,8 @@ public final class Gateway implements AutoCloseable {
     private static final int MAX_BODY = 1 << 20;
     private static final int MAX_RESPONSE = 512 * 1024;
     private static final int MAX_INPUTS = 80; // per player per call: two seconds of movement, and then some
+    private static final int MAX_COMMAND = 256;
+    private static final int MAX_NAME = 50;
     private static final long HOST_TIMEOUT_NANOS = 30_000_000_000L;
 
     private final Settings settings;
@@ -193,18 +195,37 @@ public final class Gateway implements AutoCloseable {
             case "carry" -> 4; // window, from, to, how much
             case "press", "throw", "make" -> 3; // window, slot or recipe, and which button or how many
             case "quick" -> 2; // window, slot
-            case "close" -> 1; // window
+            case "close", "fly", "phrase" -> 1; // window; on or off; which one
+            case "pick", "power", "create" -> 3; // window, choice, how; window and two effects; slot, item, count
+            case "page" -> 2; // window, which
+            case "copy" -> 3; // x, y, z
+            case "command" -> {
+                text(in, 1, MAX_COMMAND);
+                yield 0;
+            }
+            case "name" -> { // window, text
+                text(in, 2, MAX_NAME);
+                yield 1;
+            }
             case "undig", "respawn", "item", "release", "swap" -> 0;
             default -> throw new IllegalArgumentException("Unknown input");
         };
-        if (in.size() != numbers + 1) throw new IllegalArgumentException("Wrong input length");
+        boolean words = in.get(0).getAsString().equals("command") || in.get(0).getAsString().equals("name");
+        if (in.size() != numbers + (words ? 2 : 1)) throw new IllegalArgumentException("Wrong input length");
         for (int i = 1; i <= numbers; i++) {
+            if (!in.get(i).getAsJsonPrimitive().isNumber()) throw new IllegalArgumentException("Not a number");
             double v = in.get(i).getAsDouble();
             boolean entity = in.get(0).getAsString().equals("hit") || in.get(0).getAsString().equals("interact");
             if (!(Math.abs(v) <= (entity ? Integer.MAX_VALUE : 3.0e7))) throw new IllegalArgumentException("Number out of range");
         }
         if ((in.get(0).getAsString().equals("use") || in.get(0).getAsString().equals("dig")) && (in.get(4).getAsInt() < 0 || in.get(4).getAsInt() > 5)) throw new IllegalArgumentException("Bad face");
         if (in.get(0).getAsString().equals("slot") && (in.get(1).getAsInt() < 0 || in.get(1).getAsInt() > 8)) throw new IllegalArgumentException("Bad slot");
+    }
+
+    private static void text(JsonArray in, int i, int most) {
+        if (!in.get(i).getAsJsonPrimitive().isString()) throw new IllegalArgumentException("Not a text");
+        String s = in.get(i).getAsString();
+        if (s.length() > most || s.chars().anyMatch(c -> c < ' ' || c == 127 || c == '\u00a7')) throw new IllegalArgumentException("Bad text");
     }
 
     private static String error(String message) {

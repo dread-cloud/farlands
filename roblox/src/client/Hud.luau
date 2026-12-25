@@ -74,7 +74,14 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 		return { fill = fill, text = text }
 	end
 	local health, food = meter(0, Theme.health), meter(long / 2 + 4, Theme.food)
-	local item = make("TextLabel", bar, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -size * 0.34 - 14), Size = UDim2.fromOffset(long, 22), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 17, TextColor3 = Theme.text, TextStrokeTransparency = 0.5, Text = "" })
+	local xp = make("Frame", bar, { Name = "Level", Position = UDim2.fromOffset(0, -5), Size = UDim2.fromOffset(long, 3), BackgroundColor3 = Theme.panel, BackgroundTransparency = Theme.hudClear, BorderSizePixel = 0 })
+	local xpFill = make("Frame", xp, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.level, BorderSizePixel = 0 })
+	local level = make("TextLabel", bar, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -math.max(12, size * 0.34) - 6), Size = UDim2.fromOffset(60, math.max(12, size * 0.34)), BackgroundTransparency = 1, Font = Theme.bold, TextSize = math.max(12, size * 0.34), TextColor3 = Theme.level, TextStrokeTransparency = 0.3, Text = "", ZIndex = 3 })
+	local item = make("TextLabel", bar, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -size * 0.68 - 10), Size = UDim2.fromOffset(long, 22), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 17, TextColor3 = Theme.text, TextStrokeTransparency = 0.5, Text = "" })
+	-- The Minecraft server's titles, and the line it can put above the quick bar
+	local title = make("TextLabel", whole, { Name = "Title", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.fromScale(0.5, 0.42), Size = UDim2.new(0.9, 0, 0, 60), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 44, TextScaled = false, TextWrapped = true, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
+	local sub = make("TextLabel", whole, { Name = "Subtitle", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0.43), Size = UDim2.new(0.9, 0, 0, 40), BackgroundTransparency = 1, Font = Theme.font, TextSize = 24, TextWrapped = true, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
+	local line = make("TextLabel", bar, { Name = "Line", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -size * 0.68 - 34), Size = UDim2.fromOffset(math.max(long, 300), 22), BackgroundTransparency = 1, Font = Theme.font, TextSize = 17, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
 	local progress = make("Frame", whole, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 18), Size = UDim2.fromOffset(80, 6), BackgroundColor3 = Theme.panel, BorderSizePixel = 0, Visible = false })
 	make("UICorner", progress, { CornerRadius = UDim.new(0.5, 0) })
 	local fill = make("Frame", progress, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.accent, BorderSizePixel = 0 })
@@ -101,6 +108,9 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	local bagButton = make("TextButton", bar, { Name = "Bag", Position = UDim2.fromOffset(long + size * 0.2, 0), Size = UDim2.fromOffset(size * 1.15, size), BackgroundColor3 = Theme.accent, BackgroundTransparency = 0.1, AutoButtonColor = false, Font = Theme.bold, TextSize = size * 0.36, TextColor3 = Theme.onAccent, Text = "Bag", BorderSizePixel = 0 })
 	make("UICorner", bagButton, { CornerRadius = UDim.new(Theme.corner, 0) })
 	bagButton.Activated:Connect(function() controls.does.bag() end)
+	local talkButton = button(UDim2.new(1, -28, 1, -164), 40, "Say")
+	talkButton.TextSize = 14
+	talkButton.Activated:Connect(function() controls.does.talk() end)
 	local function device()
 		local touch = controls:device() == "touch"
 		buttons.Visible = touch
@@ -130,6 +140,7 @@ function Hud.new(controls: Controls.Controls, onButton: () -> ())
 	answer.Activated:Connect(onButton)
 	local note = make("TextLabel", gui, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(0.8, 0, 0, 26), BackgroundTransparency = 1, Font = Theme.bold, TextSize = 19, TextColor3 = Theme.text, TextStrokeTransparency = 0.4, Text = "" })
 	return setmetatable({
+		xp = xpFill, level = level, title = title, sub = sub, line = line, titled = 0, lined = 0,
 		controls = controls, bar = bar, slots = slots, health = health, food = food, item = item, progress = progress, fill = fill, hurt = hurt, sneak = sneak,
 		cover = cover, message = message, button = answer, note = note, noted = 0, named = 0, itemName = "", before = 20,
 	}, Hud)
@@ -164,6 +175,34 @@ function Hud.vitals(self: Hud, health: number, food: number)
 		TweenService:Create(self.hurt, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
 	end
 	self.before = health
+end
+
+-- Creative players don't get hurt or hungry
+function Hud.creative(self: Hud, on: boolean)
+	for _, part in { self.health.fill.Parent, self.food.fill.Parent, self.xp.Parent, self.level } do part.Visible = not on end
+end
+
+function Hud.experience(self: Hud, level: number, part: number)
+	self.level.Text = if level > 0 then tostring(level) else ""
+	self.xp.Size = UDim2.fromScale(math.clamp(part, 0, 1), 1)
+end
+
+function Hud.big(self: Hud, title: string, sub: string, seconds: number)
+	self.title.Text, self.sub.Text = title, sub
+	self.titled += 1
+	local mine = self.titled
+	task.delay(math.clamp(seconds, 0.5, 20), function()
+		if self.titled == mine then self.title.Text, self.sub.Text = "", "" end
+	end)
+end
+
+function Hud.above(self: Hud, text: string)
+	self.line.Text = text
+	self.lined += 1
+	local mine = self.lined
+	task.delay(3, function()
+		if self.lined == mine then self.line.Text = "" end
+	end)
 end
 
 -- A line at the top for a few seconds

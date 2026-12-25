@@ -10,30 +10,35 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayDeque;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.logging.Level;
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.cloudburstmc.math.vector.Vector3d;
 import org.cloudburstmc.math.vector.Vector3i;
+import org.geysermc.mcprotocollib.auth.GameProfile;
 import org.geysermc.mcprotocollib.network.Session;
 import org.geysermc.mcprotocollib.network.event.session.DisconnectedEvent;
 import org.geysermc.mcprotocollib.network.event.session.SessionAdapter;
 import org.geysermc.mcprotocollib.network.packet.Packet;
-import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundSetTimePacket;
-import org.geysermc.mcprotocollib.auth.GameProfile;
 import org.geysermc.mcprotocollib.protocol.MinecraftConstants;
 import org.geysermc.mcprotocollib.protocol.MinecraftProtocol;
 import org.geysermc.mcprotocollib.protocol.codec.MinecraftTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.ClientCommand;
-import org.geysermc.mcprotocollib.protocol.data.game.PlayerListEntry;
 import org.geysermc.mcprotocollib.protocol.data.game.chunk.ChunkSection;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.Effect;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.Attribute;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.AttributeType;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.HandPreference;
@@ -42,17 +47,25 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerSpawnIn
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerState;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PositionElement;
 import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockChangeEntry;
+import org.geysermc.mcprotocollib.protocol.data.game.level.event.BreakBlockEventData;
+import org.geysermc.mcprotocollib.protocol.data.game.level.event.LevelEventType;
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ChatVisibility;
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ParticleStatus;
 import org.geysermc.mcprotocollib.protocol.data.game.setting.SkinPart;
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundClientInformationPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundCommandsPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket;
-import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerInfoUpdatePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundDisguisedChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRespawnPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSoundEntityPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.*;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.*;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundOpenBookPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.*;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.title.*;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.*;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundPickItemFromBlockPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.*;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.*;
 
@@ -62,7 +75,10 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.*;
  */
 final class MinecraftSession extends SessionAdapter implements PlayerLink {
     /** More waiting movement than this and we play two per tick to catch up (Paper allows short bursts). */
+    private static final Set<String> ANNOUNCERS = Set.of("Server", "Rcon", "@");
     private static final int BACKLOG = 6;
+    private static final double USUAL_SPEED = 0.1;
+    private static final Key SPRINTING = Key.key("sprinting"); // Roblox adds that itself
 
     private final FarlandsPlugin plugin;
     private final Host host;
@@ -72,8 +88,17 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     private final Windows windows;
 
     // Session thread only.
-    private final Map<Integer, Host.Spot> entities = new HashMap<>();
-    private final Map<UUID, String> names = new HashMap<>();
+    private final Creatures creatures;
+    private double speed = USUAL_SPEED;
+    private final Map<Effect, Integer> effects = new ConcurrentHashMap<>(); // and how strong, from 1
+    private volatile boolean paced; // either changed
+    private volatile String bar; // the line above the quick bar, if it's new
+    private long barAt;
+    private String subtitle = "";
+    private int titleTicks = 100;
+    private double allowance = 20;
+    private long saidAt = System.nanoTime();
+    private long spoke = System.nanoTime() - 2_000_000_000L;
     private int minSection;
     private int sectionCount;
     private int biomeCount;
@@ -111,6 +136,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         session.setFlag(MinecraftConstants.CLIENT_PORT, Bukkit.getPort());
         session.addListener(this);
         windows = new Windows(plugin.blocks(), host, id, this::send);
+        creatures = new Creatures(plugin.blocks(), host, id, this::riding);
         this.viewDistance = viewDistance;
     }
 
@@ -155,7 +181,18 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 send(ServerboundClientTickEndPacket.INSTANCE);
             }
         }
-        if (!closed) windows.flush();
+        if (closed) return;
+        windows.flush();
+        showBar();
+        if (!paced) return;
+        paced = false;
+        JsonObject e = new JsonObject();
+        e.addProperty("speed", Math.round(speed * 1e5) / 1e5);
+        for (var effect : List.of(Effect.JUMP_BOOST, Effect.LEVITATION, Effect.SLOW_FALLING)) {
+            Integer power = effects.get(effect);
+            if (power != null) e.addProperty(effect.name().toLowerCase(Locale.ROOT), power);
+        }
+        host.tell(id, "pace", e, true);
     }
 
     /** @return whether it was a movement */
@@ -227,7 +264,18 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 send(new ServerboundPlayerActionPacket(all ? PlayerAction.DROP_ITEM_STACK : PlayerAction.DROP_ITEM, Vector3i.ZERO, Direction.DOWN, 0));
                 windows.dropped(held, all);
             }
-            case "press", "quick", "carry", "throw", "make", "close" -> windows.play(in);
+            case "press", "quick", "carry", "throw", "make", "close", "pick", "power", "name", "page" -> windows.play(in);
+            case "create" -> windows.create(in.get(1).getAsInt(), in.get(2).getAsInt(), in.get(3).getAsInt());
+            case "copy" -> send(new ServerboundPickItemFromBlockPacket(block(in), false));
+            case "fly" -> send(new ServerboundPlayerAbilitiesPacket(in.get(1).getAsInt() == 1));
+            case "command" -> command(in.get(1).getAsString());
+            case "phrase" -> {
+                String text = plugin.chat().phrase(in.get(1).getAsInt());
+                long now = System.nanoTime();
+                if (text == null || now - spoke < 1_000_000_000L) break;
+                spoke = now;
+                plugin.speak(who.uuid(), text);
+            }
             case "swap" -> send(new ServerboundPlayerActionPacket(PlayerAction.SWAP_HANDS, Vector3i.ZERO, Direction.DOWN, 0));
             default -> {
             }
@@ -262,7 +310,7 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
     @Override
     public void packetReceived(Session s, Packet packet) {
         try {
-            if (!windows.receive(packet)) receive(packet);
+            if (!windows.receive(packet) && !creatures.receive(packet)) receive(packet);
         } catch (RuntimeException e) {
             plugin.getLogger().log(Level.WARNING, "Couldn't handle " + packet.getClass().getSimpleName() + " for " + who.username(), e);
         }
@@ -276,47 +324,9 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
             case ClientboundSectionBlocksUpdatePacket p -> Arrays.stream(p.getEntries()).forEach(this::change);
             case ClientboundChunkBatchFinishedPacket ignored -> send(new ServerboundChunkBatchReceivedPacket(10));
 
-            case ClientboundMoveEntityPosPacket p -> {
-                // 26.3 sends several ticks of movement at once as steps, each from the one before (as Geyser reads them).
-                if (p.getSteps() == null) moved(p.getEntityId(), p.getMoveX(), p.getMoveY(), p.getMoveZ(), null, null);
-                else for (var step : p.getSteps()) moved(p.getEntityId(), step.moveX(), step.moveY(), step.moveZ(), null, null);
-            }
-            case ClientboundMoveEntityPosRotPacket p -> {
-                if (p.getSteps() == null) moved(p.getEntityId(), p.getMoveX(), p.getMoveY(), p.getMoveZ(), p.getYaw(), p.getPitch());
-                else for (var step : p.getSteps()) moved(p.getEntityId(), step.moveX(), step.moveY(), step.moveZ(), p.getYaw(), p.getPitch());
-            }
-            case ClientboundMoveEntityRotPacket p -> moved(p.getEntityId(), 0, 0, 0, p.getYaw(), p.getPitch());
-            case ClientboundRotateHeadPacket p -> moved(p.getEntityId(), 0, 0, 0, p.getHeadYaw(), null);
-            case ClientboundEntityPositionSyncPacket p -> {
-                Vector3d at = p.getEndPosition() != null ? p.getEndPosition()
-                        : p.getSteps() != null && !p.getSteps().isEmpty() ? p.getSteps().getLast().position() : null;
-                if (at != null) placed(p.getId(), at, p.getYRot(), p.getXRot());
-            }
-            case ClientboundTeleportEntityPacket p -> {
-                if (p.getRelatives().isEmpty()) placed(p.getId(), p.getPosition(), p.getYRot(), p.getXRot());
-            }
-            case ClientboundAddEntityPacket p -> {
-                Host.Spot at = new Host.Spot(p.getX(), p.getY(), p.getZ(), p.getHeadYaw(), p.getPitch());
-                entities.put(p.getEntityId(), at);
-                String type = p.getType().name().toLowerCase(java.util.Locale.ROOT);
-                float[] size = plugin.blocks().size(type);
-                host.spawn(id, world, p.getEntityId(), type, names.get(p.getUuid()), size[0], size[1], at);
-            }
-            case ClientboundRemoveEntitiesPacket p -> {
-                for (int e : p.getEntityIds()) {
-                    entities.remove(e);
-                    host.despawn(id, e);
-                }
-            }
-            case ClientboundPlayerInfoUpdatePacket p -> {
-                for (PlayerListEntry e : p.getEntries()) {
-                    if (e.getProfile() != null && e.getProfile().getName() != null) names.put(e.getProfileId(), e.getProfile().getName());
-                }
-            }
-
             case ClientboundPlayerPositionPacket p -> teleported(p);
             case ClientboundSetEntityMotionPacket p -> {
-                if (p.getEntityId() == entityId) push(p.getMovement());
+                if (p.getEntityId() == entityId) push(p.getMovement(), false);
             }
             case ClientboundSetHealthPacket p -> {
                 JsonObject e = new JsonObject();
@@ -338,18 +348,189 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
                 enter(p.getCommonPlayerSpawnInfo());
             }
             case ClientboundSetTimePacket ignored -> time(false);
-            case ClientboundRespawnPacket p -> enter(p.getCommonPlayerSpawnInfo());
+            case ClientboundRespawnPacket p -> {
+                if (!p.isKeepAttributeModifiers()) speed = USUAL_SPEED;
+                enter(p.getCommonPlayerSpawnInfo());
+            }
+
+            case ClientboundPlayerAbilitiesPacket p -> {
+                windows.creative = p.isCreative();
+                if (p.isCreative()) host.once("stock", plugin.blocks()::stock);
+                JsonObject e = new JsonObject();
+                e.addProperty("creative", p.isCreative());
+                e.addProperty("may", p.isCanFly());
+                e.addProperty("flying", p.isFlying());
+                e.addProperty("speed", p.getFlySpeed());
+                host.tell(id, "able", e, true);
+            }
+            case ClientboundUpdateAttributesPacket p -> {
+                if (p.getEntityId() != entityId) return;
+                for (Attribute a : p.getAttributes()) if (Creatures.is(a, AttributeType.Builtin.MOVEMENT_SPEED)) speed = Creatures.value(a, SPRINTING);
+                paced = true;
+            }
+            case ClientboundUpdateMobEffectPacket p -> {
+                if (p.getEntityId() != entityId) return;
+                effects.put(p.getEffect(), p.getAmplifier() + 1);
+                paced = true;
+            }
+            case ClientboundRemoveMobEffectPacket p -> {
+                if (p.getEntityId() != entityId) return;
+                effects.remove(p.getEffect());
+                paced = true;
+            }
+            case ClientboundSetExperiencePacket p -> {
+                JsonObject e = new JsonObject();
+                e.addProperty("level", p.getLevel());
+                e.addProperty("part", Math.round(p.getExperience() * 100) / 100.0);
+                host.tell(id, "xp", e, true);
+            }
+
+            case ClientboundOpenBookPacket p -> windows.read(p.getHand() == Hand.OFF_HAND, held);
+            case ClientboundSystemChatPacket p -> {
+                if (p.isOverlay()) bar(p.getContent());
+                else says(text(p.getContent()));
+            }
+            case ClientboundDisguisedChatPacket p -> { // someone's words; only pass on /say from the console, Rcon or a command block
+                String from = text(p.getName());
+                if (from != null && ANNOUNCERS.contains(from)) says("[" + from + "] " + text(p.getMessage()));
+            }
+            case ClientboundCommandsPacket p -> commands(p);
+            case ClientboundSetActionBarTextPacket p -> bar(p.getText());
+            case ClientboundSetTitleTextPacket p -> title("title", text(p.getText()));
+            case ClientboundSetSubtitleTextPacket p -> subtitle = text(p.getText()); // shown with the next title
+            case ClientboundSetTitlesAnimationPacket p -> titleTicks = p.getFadeIn() + p.getStay() + p.getFadeOut();
+            case ClientboundClearTitlesPacket ignored -> title("title", "");
+
+            case ClientboundSoundPacket p -> sound(p.getSound().getName(), p.getSeed(), p.getX(), p.getY(), p.getZ(), p.getVolume(), p.getPitch());
+            case ClientboundSoundEntityPacket p -> {
+                Host.Spot at = p.getEntityId() == entityId ? new Host.Spot(x, y, z, 0, 0) : creatures.at(p.getEntityId());
+                if (at != null) sound(p.getSound().getName(), p.getSeed(), at.x(), at.y(), at.z(), p.getVolume(), p.getPitch());
+            }
+            case ClientboundLevelEventPacket p -> event(p);
+            case ClientboundExplodePacket p -> {
+                Vector3d at = p.getCenter();
+                sound("entity.generic.explode", (long) (at.getX() * 100), at.getX(), at.getY(), at.getZ(), 4, 1);
+                if (p.getPlayerKnockback() != null) push(p.getPlayerKnockback(), true);
+            }
             default -> {
             }
         }
     }
 
+    /** Minecraft wouldn't accept their movements while they sit on something, so they get off again. */
+    private void riding(int what) {
+        send(new ServerboundPlayerInputPacket(false, false, false, false, false, true, false));
+        if (plugin.isEnabled()) Bukkit.getGlobalRegionScheduler().runDelayed(plugin, t -> { // it looks once a tick
+            synchronized (inputs) {
+                flags &= ~2;
+                send(new ServerboundPlayerInputPacket(false, false, false, false, false, false, (flags & 4) != 0));
+            }
+        }, 3);
+        windows.say("Riding doesn't work from Roblox yet.");
+    }
+
+    // ---- what's said ----
+
+    private static String text(Component c) {
+        String s = c == null ? "" : PlainTextComponentSerializer.plainText().serialize(c).strip();
+        return s.length() > 400 ? s.substring(0, 400) : s;
+    }
+
+    private void says(String text) {
+        if (text.isEmpty() || plugin.chat().hides(text)) return;
+        long now = System.nanoTime();
+        allowance = Math.min(20, allowance + (now - saidAt) / 1e9 * 4);
+        saidAt = now;
+        if (allowance < 1) return; // some plugin is flooding the chat
+        allowance--;
+        JsonObject e = new JsonObject();
+        e.addProperty("text", text);
+        host.tell(id, "system", e, false);
+    }
+
+    private void bar(Component c) {
+        String text = text(c);
+        if (!plugin.chat().hides(text)) bar = text;
+    }
+
+    /** Some plugins change this line every tick, and Roblox has to check every new text: once a second will do. */
+    private void showBar() {
+        String text = bar;
+        long now = System.nanoTime();
+        if (text == null || now - barAt < 1_000_000_000L) return;
+        bar = null;
+        barAt = now;
+        JsonObject e = new JsonObject();
+        e.addProperty("text", text);
+        host.tell(id, "bar", e, true);
+    }
+
+    private void title(String kind, String text) {
+        JsonObject e = new JsonObject();
+        e.addProperty("title", text);
+        e.addProperty("sub", subtitle);
+        e.addProperty("ticks", titleTicks);
+        subtitle = "";
+        host.tell(id, "title", e, true);
+    }
+
+    /** Someone used one of the phrases that work on both sides. */
+    void said(int entity, String name, int phrase) {
+        JsonObject e = new JsonObject();
+        e.addProperty("from", name);
+        e.addProperty("e", entity);
+        e.addProperty("k", phrase + 1);
+        host.tell(id, "said", e, false);
+    }
+
+    /** The names of the commands this player may use, for Roblox's chat to offer. */
+    private void commands(ClientboundCommandsPacket p) {
+        JsonArray list = new JsonArray();
+        for (int i : p.getNodes()[p.getFirstNodeIndex()].getChildIndices()) {
+            String name = p.getNodes()[i].getName();
+            if (name != null && name.matches("[A-Za-z0-9_?-]{1,32}") && !plugin.chat().talks(name) && list.size() < 300) list.add(name);
+        }
+        JsonObject e = new JsonObject();
+        e.add("list", list);
+        host.tell(id, "commands", e, true);
+    }
+
+    private void command(String command) {
+        if (command.isBlank()) return;
+        if (plugin.chat().talks(command)) windows.say("Use Roblox's chat to talk, or pick a phrase.");
+        else send(new ServerboundChatCommandPacket(command.strip()));
+    }
+
+    // ---- what's heard ----
+
+    private void sound(String name, long seed, double x, double y, double z, float volume, float pitch) {
+        if (name.startsWith("minecraft:")) name = name.substring(10);
+        // Roblox makes the footsteps itself, and has nothing for music and what animals mumble all day.
+        if (name.endsWith(".step") || name.contains("ambient") || name.startsWith("music")) return;
+        host.sound(name + seed, world, name, x, y, z, volume, pitch);
+    }
+
+    private void event(ClientboundLevelEventPacket p) {
+        String name = p.getEvent() instanceof LevelEventType t ? t.name() : "";
+        float volume = 1;
+        if (p.getData() instanceof BreakBlockEventData b) name = "block." + plugin.blocks().name(b.getBlockState()) + ".break";
+        else if (name.startsWith("SOUND_")) {
+            name = "event." + name.substring(6).toLowerCase(Locale.ROOT);
+            volume = 0.6f;
+        } else return;
+        Vector3i at = p.getPosition();
+        sound(name, at.hashCode(), at.getX() + 0.5, at.getY() + 0.5, at.getZ() + 0.5, volume, 1);
+    }
+
     private void enter(PlayerSpawnInfo info) {
         host.forget(id);
-        entities.clear();
+        effects.clear();
+        paced = true;
+        plugin.chat().introduce(host);
         windows.entered();
         loaded = false;
         world = info.getWorldName().asString();
+        creatures.entered(world, entityId);
         World w = Bukkit.getWorld(NamespacedKey.fromString(world));
         minSection = w.getMinHeight() >> 4;
         sectionCount = (w.getMaxHeight() >> 4) - minSection;
@@ -419,8 +600,9 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
         };
     }
 
-    private void push(Vector3d v) {
+    private void push(Vector3d v, boolean more) {
         JsonObject e = new JsonObject();
+        if (more) e.addProperty("more", 1); // on top of how they were moving
         JsonArray a = new JsonArray();
         a.add(v.getX());
         a.add(v.getY());
@@ -446,21 +628,6 @@ final class MinecraftSession extends SessionAdapter implements PlayerLink {
 
     private void change(BlockChangeEntry c) {
         host.block(world, c.getPosition().getX(), c.getPosition().getY(), c.getPosition().getZ(), c.getBlock());
-    }
-
-    private void moved(int entity, double dx, double dy, double dz, Float yaw, Float pitch) {
-        Host.Spot o = entities.get(entity);
-        if (o == null) return;
-        Host.Spot n = new Host.Spot(o.x() + dx, o.y() + dy, o.z() + dz, yaw == null ? o.yaw() : yaw, pitch == null ? o.pitch() : pitch);
-        entities.put(entity, n);
-        host.move(id, entity, n);
-    }
-
-    private void placed(int entity, Vector3d at, float yaw, float pitch) {
-        if (!entities.containsKey(entity)) return;
-        Host.Spot n = new Host.Spot(at.getX(), at.getY(), at.getZ(), yaw, pitch);
-        entities.put(entity, n);
-        host.move(id, entity, n);
     }
 
     @Override

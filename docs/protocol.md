@@ -1,4 +1,4 @@
-# Protocol, version 1
+# Protocol, version 2
 
 `POST /v1/sync` with headers `Authorization: Bearer <secret>`, `Content-Type: application/json` and
 `X-Farlands-Server: <8-64 letters, digits, _ or ->` (new for every Roblox server). One request at a time.
@@ -14,7 +14,7 @@
 ## Request
 
 ```json
-{"version":1,"batch":12,"ack":340,"players":[{"id":"261","name":"Someone","attempt":1,"inputs":[["slot",2]]}]}
+{"version":2,"batch":12,"ack":340,"players":[{"id":"261","name":"Someone","attempt":1,"inputs":[["slot",2]]}]}
 ```
 
 - `batch` goes up by one per new request. A resend keeps its number, and its inputs aren't played twice.
@@ -41,6 +41,17 @@
 | `["press",window,slot,button]` | A plain left (0) or right (1) click, for menus made by plugins |
 | `["make",window,recipe,many]` | Make it once (0) or as often as possible (1), and take it. The game sends at most four a second: Paper ignores more than five |
 | `["close",window]` | Also for the player's own bag, 0 |
+| `["pick",window,choice,how]` | One of the open window's `choices`, from 0. How: 0 only choose, 1 take what it makes once, 2 as often as possible. On a lectern: take the book |
+| `["power",window,first,second]` | Start a beacon. 1 speed, 2 haste, 3 resistance, 4 jump boost, 5 strength, 6 regeneration, 0 none |
+| `["name",window,text]` | What the item on the anvil is to be called, 50 letters at most |
+| `["page",window,n]` | Turn to a page of a `book`, from 0 |
+| `["create",slot,item,count]` | Creative only: put this in a slot. The item is a number from `stock`, 0 for nothing |
+| `["copy",x,y,z]` | Creative only: take the block there in hand |
+| `["fly",on]` | Start (1) or stop (0) flying |
+| `["phrase",n]` | Say one of the `phrases`, from 0. At most one a second |
+| `["command",text]` | Without the `/`, 256 letters at most. Only the Roblox server sends these, from Roblox's own chat commands |
+
+Texts can't have line breaks or `§`.
 
 Inputs for a window that isn't open any more are ignored.
 
@@ -52,7 +63,7 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 
 ## Response
 
-`{"version":1,"seq":341,"more":false,"events":[...]}`. Each event has a type `t`; those with `p` are for that player only.
+`{"version":2,"seq":341,"more":false,"events":[...]}`. Each event has a type `t`; those with `p` are for that player only.
 
 | Event | |
 | --- | --- |
@@ -60,19 +71,33 @@ Faces: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
 | `chunk` `w,x,z,f,s` | World and chunk position; `s` lists the sections that aren't all air. `f` is the section with the lowest ground open to the sky; below it is only caves |
 | `unload` `w,x,z` | |
 | `block` `w,b:[x,y,z,state]` | |
-| `spawn` `w,e,k,n?,wide,tall,at` | Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch |
+| `spawn` `w,e,k,n?,u?,wide,tall,at` | Entity id, kind, name, size in blocks; `at` is x, y, z, yaw, pitch. `u`: the Roblox user, if it's one |
+| `look` `e,l` | What's special about how it looks now; anything not named is as usual. `h` can't be seen, `n` own name, `v` shown from afar, `p` 1 sneaks 2 sleeps 3 swims or glides 4 sits, `b` baby, `s` how many times its usual size, `c` wool colour, `z` shorn, `i` the item it is: `[name,block]`, `w` what it holds and wears: `{main_hand,off_hand,helmet,...}`, each `[name,block]` |
+| `act` `e,a` | It swung its arm (1), got hurt (2) or died (3) |
+| `sound` `w,n,at,v,r` | Minecraft's name for a sound, where, how loud, how high |
 | `move` `e,at` and `despawn` `e` | |
 | `world` `p,w,e,mode` | Which world the player is in, their own entity id, game mode. Forget everything from before |
 | `teleport` `p,id,at` | Put the player here, then confirm |
 | `time` `p,time` | Time of day, 0 to 23999. Keep your own clock going from there |
-| `push` `p,v` | New velocity, blocks per 1/20 s |
+| `push` `p,v,more?` | New velocity, blocks per 1/20 s. `more`: on top of what they have |
 | `health` `p,health,food` | |
 | `items` `p,w,set,all?` | What's in the slots that changed: `[slot,name,count,block,held,more?]`, or `[slot]` for empty. `w` is the window that was open. `block` is 0 if it isn't one, `held` is 1 if it's used by holding the button. `more`: `n` own name, `l` lines under it, `e` enchantments, `d` % it has left, `m` how many stack if not 64. `all`: forget everything from before |
 | `window` `p,id,kind,size,title?,menu?` | Opens; only `id` 0 means it closed. `title` is only sent if it isn't Minecraft's own. `menu`: made by a plugin, so its items are buttons |
-| `progress` `p,id,values` | Ten numbers of the open window, such as a furnace's fire and cooking time |
+| `progress` `p,id,values` | Ten numbers of the open window, such as a furnace's fire and cooking time. A beacon's: its levels, then the two powers as in the input |
+| `choices` `p,id,kind,list` | What to pick from. `merchant`: `[[price],[second price] or [],[result],sold out]`. `stonecutter`: items. `loom`: names of patterns. `enchantment`: `[level it needs,one it will be,how strong]` three times |
+| `book` `p,id,page,of,text,title?,by?` | A page to read, on a lectern or (`id` 0) in the hand. Without `of` there's nothing in it |
 | `recipes` `r:{id:recipe}` | Once each, before they're first used. `o` what it makes: `[name,count,block]`. `n` what it takes: `[how many,name,or name,...]`. `c` kind, `s` 1 if it fits without a workbench |
 | `known` `p,add,remove,all?` | Recipes the player has learnt and forgotten, by id |
 | `note` `p,text` | Something to tell the player |
+| `able` `p,creative,may,flying,speed` | Whether they're in creative mode, may fly, are flying, and how fast |
+| `pace` `p,speed,jump_boost?,levitation?,slow_falling?` | How fast they walk (0.1 is usual), and effects that change how they move, from 1 |
+| `xp` `p,level,part` | |
+| `stock` `i,s` | Every item for creative players, in parts: `[number,name,block]`, and `states` that weren't sent before |
+| `phrases` `list` | |
+| `said` `p,from,e,k` | Someone (entity `e`) said phrase `k`, from 1 |
+| `system` `p,text` | A line from the server for the chat |
+| `bar` `p,text`, `title` `p,title,sub,ticks` | The line above the hotbar, and big text for a while |
+| `commands` `p,list` | The commands they may use, without those that talk to others |
 | `held` `p,slot` | The hotbar slot in hand, from last time |
 | `dig` `p,ticks` | How long the block takes to break |
 | `left` `p,reason` | |
@@ -94,5 +119,8 @@ Roblox compresses them itself.
 | `deeper` `x,z,s,changes,low` | More of a chunk they have, now down to `low`, because they went down |
 | `word` `[number,text]` | A text that has passed Roblox's text filter |
 
-Names, titles, lines under an item and kick messages can be written by players, so Roblox's rules say they
+`stock` only goes to creative players. `sound` goes to those near enough to hear it, as `[name,at,v,r]`, and `act`
+is `[e,a]`.
+
+Names, titles, books, lines under an item, server messages and kick messages can be written by players, so Roblox's rules say they
 must be filtered first. In those places the events carry a number, and the `word` for it follows.

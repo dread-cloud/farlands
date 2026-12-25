@@ -26,6 +26,7 @@ Theme.poor = Color3.fromRGB(255, 177, 60)
 Theme.bad = Color3.fromRGB(239, 91, 91)
 Theme.health = Color3.fromRGB(239, 91, 91)
 Theme.food = Color3.fromRGB(234, 176, 74)
+Theme.level = Color3.fromRGB(126, 208, 105) -- experience
 
 -- Shapes and lettering
 Theme.font = Enum.Font.Nunito

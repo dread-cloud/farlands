@@ -5,11 +5,15 @@ what Geyser and Floodgate do for Bedrock: Roblox players are real players on the
 name, inventory and permissions, and Java players see them walk, build and break.
 
 **Status: early.** Roblox players can join, walk, jump, swim, break and place blocks, hit mobs and
-players, eat and use items, carry things around, open chests and furnaces, craft, wear armour, press the
-buttons in plugins' menus, take damage and respawn. Not there yet: chat, sounds, and proper models for mobs
-and players (they are plain boxes). Trading, enchanting, looms, stonecutters, beacons and lecterns say they
-don't work from Roblox yet, anvils can't rename, and creative mode has no item list.
-The Roblox side is tested in a pretend Roblox only, not yet on real devices.
+players, eat and use items, carry things around, open chests and furnaces, craft, trade, enchant, use every
+other workstation, read books, wear armour, press the buttons in plugins' menus, use commands, take damage and
+respawn. In creative mode they can fly and have the list of every item. Not there yet: riding (boats, horses),
+elytra, writing books and signs, what signs say, scoreboards and boss bars.
+
+**How it looks and sounds is a placeholder.** Mobs and players are plain boxes, whatever they wear, and the few
+sounds are the ones that come with Roblox.
+
+The Roblox side is tested in a pretend Roblox and against a real Paper server, not yet on real devices.
 
 | | |
 | --- | --- |
@@ -54,6 +58,9 @@ Moving and looking around are Roblox's own. The rest is laid out like Minecraft 
 | Drop | Q (Ctrl+Q: all) | D-pad down | Hold a slot |
 | Swap hands | F | | |
 | Open or close the bag | E | Y (B closes) | Bag button |
+| Say one of the phrases | T | D-pad up | Say button |
+| Fly, in creative | Space twice; Space up, Shift down | A twice | ▲ twice |
+| Take the same block, in creative | Wheel button | | |
 
 In the bag, a chest or anything else that's open:
 
@@ -66,12 +73,31 @@ In the bag, a chest or anything else that's open:
 
 **Make** lists what the player knows how to make, with what they have the things for first. One click makes it.
 
+## Chat
+
+Roblox requires conversations between its players to go through its own chat, which checks ages and filters
+words, and may take a game down that carries them another way. So:
+
+- Players on Roblox talk to each other in Roblox's normal chat. Players on Minecraft don't see it.
+- What players on Minecraft type isn't shown on Roblox either.
+- Both sides see the **phrases** in `config.yml` ("Follow me", "Thanks!"): picked from a list on Roblox, or typed
+  word for word in Minecraft. From May 2027 Roblox wants such lists made with its own Quick Words feature.
+- Roblox players do see what the server itself says: joins, deaths, plugin messages, titles.
+- Commands work in Roblox's chat (`/home`), except those that would send someone a message (`blocked-commands` in
+  `config.yml`). If Roblox has its own command of the same name, use `/mc` in front: `/mc help`.
+
+See Roblox's [chat guidelines](https://create.roblox.com/docs/en-us/chat/guidelines). If a chat plugin's messages
+still get through, add them to `hidden-messages`.
+
 ## How it looks
 
 The look is the project's own: every block pattern and item picture is drawn by the code when the game
 starts, and none of it is copied from Minecraft.
 
 - `roblox/src/first/Theme.luau` has the colours, fonts, corners and sizes of every screen.
+- `roblox/src/client/Entities.luau`, `build`, makes the boxes for mobs and players. The server already says what they
+  wear, hold and how they stand, for when they get real models.
+- `roblox/src/client/Sounds.luau` has one table with the sound files and one that says which Minecraft sound uses which.
 - `roblox/src/shared/Art.luau` draws the blocks, and `ItemArt.luau` the items. Anything new in Minecraft
   gets a plain pattern, or a little parcel, until it has a drawing.
 
@@ -124,7 +150,9 @@ this project doesn't check. Use it privately for testing until that's settled.
 ./gradlew test                                   # the plugin's core
 lune run roblox/tests/unit                       # the game's shared code
 rojo build -o Farlands.rbxlx && lune run roblox/tests/client Farlands.rbxlx   # the player's side, in a pretend Roblox
+lune run roblox/tests/server Farlands.rbxlx      # the Roblox server's side, with a stand-in for the plugin
 lune run roblox/tests/play <url> <secret> <first user id> <players> <seconds>   # against a running server
+scripts/e2e.sh <folder of a test server>         # the whole game, with a Java player watching
 ```
 
 [NOTICE.md](NOTICE.md) lists the open-source work this is built on. Not affiliated with Mojang,

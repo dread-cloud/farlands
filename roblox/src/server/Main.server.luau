@@ -13,8 +13,9 @@ local Inputs = require(Shared.Inputs)
 local Replicator = require(Shared.Replicator)
 local Words = require(Shared.Words)
 local Config = require(script.Parent.Config)
+local Talk = require(script.Parent.Talk)
 
-type Member = { player: Player, id: string, attempt: number, inputs: { { any } }, out: { any }, allowance: number, last: number, words: { [number]: boolean } }
+type Member = { player: Player, id: string, attempt: number, inputs: { { any } }, out: { any }, allowance: number, last: number, words: { [number]: boolean }, named: number }
 local members: { [string]: Member } = {}
 
 local remote = Instance.new("RemoteEvent")
@@ -49,7 +50,15 @@ end, function(text)
 end)
 
 -- Names of items, chests and creatures can be anything a player or a plugin made up, so Roblox checks them first.
+local checks, second = 0, 0
 local words = Words.new(function(text)
+	for _ = 1, 100 do -- not too many at once: a wall of named items can wait a moment
+		local now = os.clock() // 1
+		if now ~= second then checks, second = 0, now end
+		if checks < 40 then break end
+		task.wait(0.2)
+	end
+	checks += 1
 	local ok, clean = pcall(function()
 		local someone = Players:GetPlayers()[1]
 		return TextService:FilterStringAsync(text, someone.UserId):GetNonChatStringForBroadcastAsync()
@@ -61,6 +70,32 @@ end, function(id, text)
 		table.insert(m.out, { "word", { id, text } })
 	end
 end, function(f) task.spawn(f) end)
+
+local function note(player: Player, text: string)
+	local m = members[tostring(player.UserId)]
+	if m then table.insert(m.out, { "note", { text = text } }) end
+end
+local offer = Talk.new(function(player, command)
+	local m = members[tostring(player.UserId)]
+	if m then table.insert(m.inputs, { "command", command }) end
+end, note)
+
+-- What to call an item in an anvil
+local function rename(m: Member, input: { any })
+	local now, text = os.clock(), input[3]
+	if string.find(text, "%S") then
+		if now - m.named < Talk.RENAME then
+			note(m.player, `You can name something again in {math.ceil(Talk.RENAME - (now - m.named))} seconds.`)
+			return
+		end
+		m.named = now
+		if not Talk.fine(m.player, text) then
+			note(m.player, "Roblox doesn't allow that name.")
+			return
+		end
+	end
+	table.insert(m.inputs, input)
+end
 
 local replicator = Replicator.new(function(id, kind, payload)
 	local m = members[id]
@@ -114,7 +149,7 @@ remote.OnServerEvent:Connect(function(player: Player, message: any)
 	local id = tostring(player.UserId)
 	local m = members[id]
 	if message == "ready" then -- the player's game is listening, so it's safe to join them
-		if not m then members[id] = { player = player, id = id, attempt = 1, inputs = {}, out = {}, allowance = 60, last = os.clock(), words = {} } end
+		if not m then members[id] = { player = player, id = id, attempt = 1, inputs = {}, out = {}, allowance = 60, last = os.clock(), words = {}, named = -Talk.RENAME } end
 		return
 	end
 	if not m then return end
@@ -132,7 +167,9 @@ remote.OnServerEvent:Connect(function(player: Player, message: any)
 		if m.allowance < 1 then break end
 		m.allowance -= 1
 		local input = Inputs.check(raw)
-		if input then
+		if input and input[1] == "name" then
+			task.spawn(rename, m, input)
+		elseif input then
 			table.insert(m.inputs, input)
 			if input[1] == "move" then replicator:moved(id, input[2], input[3], input[4]) end
 		end
@@ -153,6 +190,10 @@ local function sync()
 		table.insert(players, { id = m.id, name = m.player.Name, attempt = m.attempt, inputs = if ready then Inputs.take(m.inputs) else {} })
 	end
 	for _, event in bridge:sync(players, os.clock()) do
+		if event.t == "commands" then
+			offer(event.list)
+			continue
+		end
 		words:hide(event)
 		replicator:event(event)
 	end

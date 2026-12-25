@@ -15,7 +15,7 @@ type Guess = { item: Item?, till: number }
 
 -- Which slot of a window holds what it made
 local RESULT: { [string]: number } = {
-	bag = 0, crafting = 0, furnace = 2, blast_furnace = 2, smoker = 2, anvil = 2, grindstone = 2, cartography_table = 2, smithing = 3,
+	bag = 0, crafting = 0, furnace = 2, blast_furnace = 2, smoker = 2, anvil = 2, grindstone = 2, cartography_table = 2, smithing = 3, merchant = 2, stonecutter = 1, loom = 3,
 }
 local OWN: Window = { id = 0, kind = "bag", size = 5, title = nil, menu = false }
 
@@ -157,6 +157,28 @@ function Bag.click(self: Bag, slot: number, how: Click, now: number): { { any } 
 	end
 	self.held = nil
 	return self:carry(held.slot, slot, if held.half then 1 else 0, now)
+end
+
+-- A creative player takes `count` of something from the list of everything ({number, name, block}): into a free slot,
+-- or in place of what's in the quick bar's first.
+function Bag.create(self: Bag, what: { any }, count: number, now: number): { { any } }
+	local to = 0
+	for slot = 0, 35 do
+		if not self:get(slot) then
+			to = slot
+			break
+		end
+	end
+	self.guesses[to] = { item = { what[2], count, what[3] }, till = now + Bag.PATIENCE }
+	return { { "create", to, what[1], count } }
+end
+
+-- And gets rid of what's in a slot
+function Bag.delete(self: Bag, slot: number, now: number): { { any } }
+	if slot >= Bag.THEIRS or not self:get(slot) then return {} end
+	self.held = nil
+	self.guesses[slot] = { item = nil, till = now + Bag.PATIENCE }
+	return { { "create", slot, 0, 0 } }
 end
 
 -- A click next to the window

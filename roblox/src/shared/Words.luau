@@ -5,6 +5,9 @@
 local Words = {}
 Words.__index = Words
 Words.MOST = 3000
+local TEXTS: { [string]: { string } } = {
+	window = { "title" }, left = { "reason" }, spawn = { "n" }, book = { "text", "title", "by" }, system = { "text" }, bar = { "text" }, title = { "title", "sub" }, said = { "from" },
+}
 
 -- `filter` may wait, and gives nil if it couldn't. `ready` is told when a text is through.
 function Words.new(filter: (string) -> string?, ready: (number, string) -> (), spawn: (() -> ()) -> ())
@@ -44,21 +47,25 @@ function Words.hide(self: Words, e: any)
 		table.insert(used, n)
 		return n
 	end
-	if e.t == "window" and e.title then
-		e.title = id(e.title)
-	elseif e.t == "left" and e.reason then
-		e.reason = id(e.reason)
-	elseif e.t == "spawn" and e.n then
-		e.n = id(e.n)
+	local function item(more: any) -- what's special about an item
+		if not more then return end
+		if more.n then more.n = id(more.n) end
+		if more.l then
+			for i, line in more.l do more.l[i] = id(line) end
+		end
+	end
+	for _, field in TEXTS[e.t] or {} do
+		if e[field] then e[field] = id(e[field]) end
+	end
+	if e.t == "look" and e.l.n then
+		e.l.n = id(e.l.n)
 	elseif e.t == "items" then
-		for _, item in e.set do
-			local more = item[6]
-			if more then
-				if more.n then more.n = id(more.n) end
-				if more.l then
-					for i, line in more.l do more.l[i] = id(line) end
-				end
-			end
+		for _, one in e.set do item(one[6]) end
+	elseif e.t == "phrases" then
+		for i, text in e.list do e.list[i] = id(text) end
+	elseif e.t == "choices" and e.kind == "merchant" then
+		for _, trade in e.list do
+			for i = 1, 3 do item(trade[i][5]) end
 		end
 	end
 	if #used > 0 then e.words = used end

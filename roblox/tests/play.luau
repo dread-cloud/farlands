@@ -15,6 +15,7 @@ local World = require("../src/shared/World")
 
 local url, secret = process.args[1], process.args[2]
 local first, count, seconds = tonumber(process.args[3] or 700000001) :: number, tonumber(process.args[4] or 1) :: number, tonumber(process.args[5] or 0) :: number
+local part = tonumber(process.env.FARLANDS_PART or "1") :: number -- 1: moving, digging, the bag. 2: the other windows, creative, chat
 local SERVER = `lune-test-{os.time()}-{math.random(1e6, 9e6)}`
 local bytesIn, requests, slowest = 0, 0, 0
 
@@ -82,10 +83,27 @@ local replicator = Replicator.new(function(id, kind, payload)
 	elseif kind == "known" then c.recipes:learn(payload)
 	elseif kind == "note" then c.note = payload.text
 	elseif kind == "health" then c.health = payload.health
+	elseif kind == "phrases" then c.phrases = payload.list
+	elseif kind == "said" then table.insert(c.said, payload)
+	elseif kind == "system" then table.insert(c.system, payload.text)
+	elseif kind == "choices" then c.choices = payload
+	elseif kind == "book" then c.book = payload
+	elseif kind == "able" then c.able = payload
+	elseif kind == "pace" then c.pace = { speed = payload.speed, fly = 0.05, jump_boost = payload.jump_boost, levitation = payload.levitation, slow_falling = payload.slow_falling }
+	elseif kind == "xp" then c.level = payload.level
+	elseif kind == "title" then c.title = payload
+	elseif kind == "bar" then c.bar = payload.text
+	elseif kind == "stock" then
+		for _, i in payload.i do c.stock[i[2]] = i end
+		c.world:addLooks(payload.s)
+	elseif kind == "look" then c.looks[payload.e] = payload.l
+	elseif kind == "act" then c.acts[payload[1]] = payload[2]
+	elseif kind == "sound" then c.sounds[payload[1]] = payload[2]
 	elseif kind == "push" and c.state then c.state.velocity = { x = payload.v[1], y = payload.v[2], z = payload.v[3] }
 	elseif kind == "spawn" then c.entities[payload.e] = payload
 	elseif kind == "despawn" then c.gone[payload] = true
 	elseif kind == "time" then c.time = payload.time
+	elseif kind == "commands" then c.commands = payload.list
 	elseif kind == "left" then print("LEFT", id, payload.reason) c.left = payload.reason
 	end
 end, 4)
@@ -93,8 +111,9 @@ end, 4)
 for i = 1, count do
 	local id = tostring(first + i - 1)
 	clients[id] = {
-		id = id, name = if count == 1 then "RobloxTester1" else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
+		id = id, name = if count == 1 then `RobloxTester{part}` else "T" .. id, world = World.new(), inputs = {}, chunks = 0, teleports = 0, entities = {}, gone = {},
 		yaw = 0, pitch = 0, forward = 0, jump = false, sprint = false, bag = Bag.new(), recipes = Recipes.new(), windows = 0,
+		said = {}, system = {}, stock = {}, looks = {}, acts = {}, sounds = {}, choices = {}, level = 0, flying = false,
 	}
 end
 
@@ -114,7 +133,7 @@ task.spawn(function()
 	while running do
 		for _, c in clients do
 			if c.state then
-				local s = Physics.step(c.state, { forward = c.forward, left = 0, yaw = c.yaw, jump = c.jump, sneak = false, sprint = c.sprint }, c.world)
+				local s = Physics.step(c.state, { forward = c.forward, left = 0, yaw = c.yaw, jump = c.jump, sneak = false, sprint = c.sprint, flying = c.flying }, c.world, c.pace)
 				c.state = s
 				local p = s.position
 				push(c, { "move", p.x, p.y, p.z, c.yaw, c.pitch, (if s.onGround then 1 else 0) + (if c.sprint then 4 else 0) + (if s.blocked then 8 else 0) })
@@ -148,12 +167,12 @@ local function wait(what: string, limit: number, test: () -> any)
 	local t = os.clock()
 	while not test() do
 		if os.clock() - t > limit then
-			print("FAILED: " .. what)
+			print(`FAILED ({part}): {what}`)
 			process.exit(1)
 		end
 		task.wait(0.02)
 	end
-	print(string.format("ok %-34s %.2f s", what, os.clock() - t))
+	print(string.format("ok %d %-34s %.2f s", part, what, os.clock() - t))
 end
 local function look(c: Client): any
 	local yaw, pitch = math.rad(c.yaw), math.rad(c.pitch)
@@ -193,6 +212,7 @@ if count == 0 then
 elseif count == 1 then
 	-- scripts/e2e.sh types these into the server's console
 	local mc = "+" .. me.name
+	local ox = (part - 1) * 40 -- everyone their own strip of land
 	local function console(command: string)
 		print("CONSOLE " .. command)
 	end
@@ -203,15 +223,243 @@ elseif count == 1 then
 	end
 	local moved = me.teleports
 	console("clear " .. mc)
-	console("kill @e[type=cow]")
-	console("fill -5 -60 -5 5 -50 40 air")
-	console("fill -5 -63 -5 5 -62 40 dirt")
-	console("fill -5 -61 -5 5 -61 40 grass_block")
-	console(`tp {mc} 0.5 -60 0.5 0 0`)
+	console(`execute positioned {ox} -60 10 run kill @e[type=!player,distance=..19]`) -- left over from last time
+	console(`fill {ox - 5} -60 -5 {ox + 5} -45 40 air`)
+	console(`fill {ox - 5} -63 -5 {ox + 5} -62 40 dirt`)
+	console(`fill {ox - 5} -61 -5 {ox + 5} -61 40 grass_block`)
+	console(`tp {mc} {ox + 0.5} -60 0.5 0 0`)
 	console(`give {mc} stone 64`)
 	wait("moved to the start by the server", 10, function() return me.teleports > moved and me.state.onGround end)
 	wait("got the stone the test gave us", 10, function() return has(0, "stone") end)
 	push(me, { "slot", 0 }) -- Minecraft remembers the one from last time
+	-- `play` sends what the game's own bag code answers to a click.
+	local function play(inputs: { { any } })
+		assert(#inputs > 0, "that click did nothing")
+		for _, i in inputs do push(me, i) end
+	end
+	local function total(name: string): number
+		local n = 0
+		for slot, item in me.bag.items do if item[1] == name and slot ~= me.bag:result() then n += item[2] end end
+		return n
+	end
+	local function find(name: string, from: number, to: number): number?
+		for slot = from, to do if has(slot, name) then return slot end end
+		return nil
+	end
+	local bx, by, bz = 0, 0, 0
+	local function here() bx, by, bz = math.floor(me.state.position.x) + 1, math.floor(me.state.position.y), math.floor(me.state.position.z) end
+	local function open(block: string, kind: string)
+		console(`setblock {bx} {by} {bz} {block}`)
+		wait("there's a " .. kind, 4, function()
+			local look = me.world:look(me.world:get(bx, by, bz) or 0)
+			return look and string.find(block, "^" .. look.name) ~= nil
+		end)
+		push(me, { "use", bx, by, bz, 1, 0.5, 0.875, 0.5 })
+		wait("which opens", 4, function() return me.bag.window.kind == kind end)
+	end
+	local function close()
+		play(me.bag:close())
+		task.wait(0.4)
+	end
+	if part == 2 then
+	-- Trading, cutting stone, banners, enchanting, a beacon, books and names
+	here()
+	local function hear(what: string): boolean
+		for _, line in me.system do if string.find(line, what, 1, true) then return true end end
+		return false
+	end
+	local function choice(kind: string): boolean return me.choices.id == me.bag.window.id and me.choices.kind == kind and #me.choices.list > 0 end
+	console("clear " .. mc)
+	console(`setblock {bx} {by} {bz} air`)
+	console(`summon villager {bx + 0.5} {by} {bz + 0.5} \{NoAI:1b,VillagerData:\{profession:"minecraft:farmer",level:2,type:"minecraft:plains"\},Offers:\{Recipes:[\{buy:\{id:"minecraft:wheat",count:20\},sell:\{id:"minecraft:emerald",count:1\},maxUses:3\},\{buy:\{id:"minecraft:emerald",count:1\},buyB:\{id:"minecraft:wheat",count:1\},sell:\{id:"minecraft:bread",count:6\},maxUses:9\}]\}\}`)
+	console(`give {mc} wheat 64`)
+	local villager: number? = nil
+	wait("sees a villager", 5, function()
+		for id, e in me.entities do if e.k == "villager" and not me.gone[id] then villager = id end end
+		return villager and total("wheat") == 64
+	end)
+	push(me, { "interact", villager })
+	wait("who trades", 4, function() return me.bag.window.kind == "merchant" and choice("merchant") end)
+	local trade = me.choices.list[2]
+	assert(#me.choices.list == 2 and trade[1][1] == "emerald" and trade[2][1] == "wheat" and trade[3][1] == "bread" and trade[3][2] == 6 and trade[4] == 0 and next(me.choices.list[1][2]) == nil, serde.encode("json", me.choices))
+	push(me, { "pick", me.bag.window.id, 0, 1 })
+	wait("traded once", 4, function() return total("emerald") == 1 and find("emerald", 0, 35) end)
+	task.wait(0.3)
+	push(me, { "pick", me.bag.window.id, 0, 2 })
+	wait("then as often as the wheat lasts", 4, function() return total("emerald") == 3 end)
+	console(`give {mc} wheat 40`)
+	wait("more wheat", 4, function() return total("wheat") >= 40 end)
+	push(me, { "pick", me.bag.window.id, 0, 1 })
+	wait("notices it's sold out", 4, function() return me.choices.list[1][4] == 1 and me.choices.list[2][4] == 0 end)
+	close()
+	console("kill @e[type=villager]")
+	console("clear " .. mc)
+	console(`give {mc} stone 10`)
+	open("stonecutter", "stonecutter")
+	wait("has stone", 3, function() return total("stone") == 10 end)
+	play(me.bag:quick(find("stone", 0, 35) :: number, os.clock()))
+	wait("what stone can become", 4, function() return choice("stonecutter") end)
+	local slab = 0
+	for i, item in me.choices.list do if item[1] == "stone_slab" then slab = i end end
+	push(me, { "pick", me.bag.window.id, slab - 1, 1 })
+	wait("cut one", 4, function() return find("stone_slab", 0, 35) and total("stone_slab") == 2 and has(100, "stone", 9) end)
+	task.wait(0.3)
+	push(me, { "pick", me.bag.window.id, slab - 1, 2 })
+	wait("cut the rest", 4, function() return total("stone_slab") == 20 end)
+	close()
+	console("clear " .. mc)
+	console(`give {mc} white_banner 2`)
+	console(`give {mc} red_dye 2`)
+	open("loom", "loom")
+	wait("has a banner and dye", 3, function() return total("white_banner") == 2 and total("red_dye") == 2 end)
+	play(me.bag:quick(find("white_banner", 0, 35) :: number, os.clock()))
+	play(me.bag:quick(find("red_dye", 0, 35) :: number, os.clock()))
+	wait("patterns to choose from", 4, function() return choice("loom") and #me.choices.list > 20 end)
+	push(me, { "pick", me.bag.window.id, 3, 1 })
+	wait("made a banner", 4, function() return find("white_banner", 0, 35) and has(100, "white_banner", 1) end)
+	close()
+	console("clear " .. mc)
+	console(`experience set {mc} 30 levels`)
+	console(`give {mc} iron_sword`)
+	console(`give {mc} lapis_lazuli 9`)
+	open("enchanting_table", "enchantment")
+	wait("thirty levels", 3, function() return me.level == 30 and total("lapis_lazuli") == 9 end)
+	play(me.bag:quick(find("iron_sword", 0, 35) :: number, os.clock()))
+	play(me.bag:quick(find("lapis_lazuli", 0, 35) :: number, os.clock()))
+	wait("enchantments on offer", 4, function() return choice("enchantment") and me.choices.list[1][1] > 0 end)
+	local offered = me.choices.list[1]
+	assert(offered[2] ~= "" and offered[3] >= 1, "says what one of them is")
+	push(me, { "pick", me.bag.window.id, 0, 0 })
+	wait("enchanted: " .. offered[2], 4, function() return has(100, "iron_sword") and me.bag.items[100][5].e and me.level == 29 end)
+	play(me.bag:quick(100, os.clock()))
+	close()
+	open("anvil", "anvil")
+	play(me.bag:quick(find("iron_sword", 0, 35) :: number, os.clock()))
+	wait("the sword is on the anvil", 4, function() return has(100, "iron_sword") end)
+	push(me, { "name", me.bag.window.id, "Biter" })
+	wait("gets a name", 4, function() return has(102, "iron_sword") and me.bag.items[102][5].n == "Biter" and (me.bag.values[1] or 0) > 0 end)
+	play(me.bag:quick(102, os.clock()))
+	wait("for a few levels", 4, function()
+		local slot = find("iron_sword", 0, 35)
+		return slot and me.bag.items[slot][5].n == "Biter" and me.level < 29
+	end)
+	close()
+	console("clear " .. mc)
+	console(`fill {bx - 1} {by - 1} {bz - 1} {bx + 1} {by - 1} {bz + 1} iron_block`)
+	console(`give {mc} iron_ingot 2`)
+	open("beacon", "beacon")
+	wait("a beacon with one level", 8, function() return (me.bag.values[1] or 0) == 1 and total("iron_ingot") == 2 end)
+	push(me, { "carry", me.bag.window.id, find("iron_ingot", 0, 35) :: number, 100, 2 })
+	wait("paid", 4, function() return has(100, "iron_ingot", 1) end)
+	push(me, { "power", me.bag.window.id, 1, 0 })
+	wait("makes us faster", 8, function() return me.pace and math.abs(me.pace.speed - 0.12) < 0.001 end)
+	close()
+	console(`fill {bx - 1} {by - 1} {bz - 1} {bx + 1} {by - 1} {bz + 1} grass_block`)
+	console("clear " .. mc)
+	open(`lectern[has_book=true]\{Page:0,Book:\{id:"minecraft:written_book",count:1,components:\{"minecraft:written_book_content":\{title:"Old mine",author:"Al",pages:["Page one","Page two"]\}\}\}\}`, "lectern")
+	wait("a book to read", 4, function() return me.book and me.book.text == "Page one" and me.book.of == 2 and me.book.title == "Old mine" end)
+	push(me, { "page", me.bag.window.id, 1 })
+	wait("turned the page", 4, function() return me.book.text == "Page two" and me.book.page == 1 end)
+	push(me, { "pick", me.bag.window.id, 0, 0 })
+	wait("took it", 4, function() return find("written_book", 0, 35) end)
+	close()
+	console(`setblock {bx} {by} {bz} air`)
+	local at2 = find("written_book", 0, 35) :: number
+	if at2 ~= 0 then push(me, { "carry", 0, at2, 0, 0 }) end
+	push(me, { "slot", 0 })
+	wait("holds it", 4, function() return has(0, "written_book") end)
+	me.book = nil
+	push(me, { "item" })
+	wait("and reads it", 4, function() return me.book and me.book.id == 0 and me.book.text == "Page one" end)
+	push(me, { "page", 0, 1 })
+	wait("to the end", 4, function() return me.book.text == "Page two" end)
+	close()
+
+	-- Creative
+	assert(not me.able.creative and next(me.stock) == nil, "no list of items in survival")
+	console("gamemode creative " .. mc)
+	wait("creative, with every item", 5, function() return me.able.creative and me.able.may and me.stock.gold_block and me.stock.cooked_beef end)
+	local kinds = 0
+	for _ in me.stock do kinds += 1 end
+	assert(kinds > 1300 and not me.stock.command_block, `{kinds} items`)
+	assert(me.world:look(me.stock.gold_block[3]).name == "gold_block", "and what they look like as blocks")
+	play(me.bag:delete(0, os.clock()))
+	play(me.bag:create(me.stock.gold_block, 64, os.clock()))
+	wait("took gold blocks", 4, function() return has(0, "gold_block", 64) end)
+	console(`execute if items entity {mc} hotbar.0 gold_block run give {mc} paper`)
+	wait("Minecraft agrees", 4, function() return total("paper") == 1 end)
+	push(me, { "copy", bx, by - 1, bz })
+	wait("copied the ground", 4, function() return total("grass_block") == 1 end)
+	local teleports = me.teleports
+	local ground = me.state.position.y
+	push(me, { "fly", 1 })
+	me.flying, me.jump = true, true
+	task.wait(1)
+	me.jump, me.forward, me.yaw, me.sprint = false, 1, 90, true
+	task.wait(1.5)
+	me.forward, me.sprint = 0, false
+	task.wait(0.7)
+	print(string.format("flew to %.1f above the ground, corrected %d times", me.state.position.y - ground, me.teleports - teleports))
+	assert(me.teleports == teleports and me.state.position.y > ground + 4, "the server disagreed with our flying")
+	push(me, { "fly", 0 })
+	me.flying = false
+	console("gamemode survival " .. mc)
+	wait("and back to survival", 5, function() return not me.able.creative and not me.able.may end)
+
+	-- What things look and sound like
+	console(`tp {mc} {ox + 0.5} -60 0.5 0 0`)
+	task.wait(0.6)
+	console("kill @e[type=sheep]")
+	console(`summon sheep {ox + 3.5} -60 3.5 \{NoAI:1b,Age:-20000,Color:14b\}`)
+	console(`summon armor_stand {ox - 2.5} -60 3.5 \{Invisible:1b,CustomNameVisible:1b,CustomName:"Shop"\}`)
+	console(`summon item {ox + 0.5} -59.5 4.5 \{Item:\{id:"minecraft:diamond",count:3\},PickupDelay:32767\}`)
+	console(`summon villager {ox + 2.5} -60 5.5 \{NoAI:1b,equipment:\{head:\{id:"minecraft:iron_helmet",count:1\},mainhand:\{id:"minecraft:iron_sword",count:1\}\}\}`)
+	local function looks(kind: string, test: (any) -> any): () -> any
+		return function()
+			for id, e in me.entities do if e.k == kind and not me.gone[id] and me.looks[id] and test(me.looks[id]) then return id end end
+			return nil
+		end
+	end
+	wait("a red lamb", 5, looks("sheep", function(l) return l.b == 1 and l.c == 14 and l.s == 0.5 end))
+	wait("a floating name", 5, looks("armor_stand", function(l) return l.h == 1 and l.v == 1 and l.n == "Shop" end))
+	wait("diamonds on the ground", 5, looks("item", function(l) return l.i and l.i[1] == "diamond" end))
+	local dressed = looks("villager", function(l) return l.w and l.w.helmet and l.w.helmet[1] == "iron_helmet" and l.w.main_hand and l.w.main_hand[1] == "iron_sword" end)
+	wait("what a villager wears and holds", 5, dressed)
+	local dresser = dressed()
+	console("damage @e[type=villager,limit=1] 1")
+	wait("someone gets hurt", 5, function() return me.acts[dresser] == 2 end)
+	console("kill @e[type=villager]")
+	wait("and dies", 5, function() return me.acts[dresser] == 3 and me.sounds["entity.villager.death"] ~= nil end)
+	console(`playsound minecraft:block.bell.use block @a {ox} -60 0`)
+	wait("a bell", 4, function() return me.sounds["block.bell.use"] ~= nil end)
+	console(`title {mc} title "Welcome"`)
+	console(`title {mc} actionbar "Day 3"`)
+	wait("a title, and a line above the quick bar", 4, function() return me.title and me.title.title == "Welcome" and me.bar == "Day 3" end)
+	console(`execute positioned {ox} -60 0 run kill @e[type=!player,distance=..20]`)
+
+	-- Talking
+	assert(me.phrases and #me.phrases == 16, "has the phrases")
+	push(me, { "phrase", table.find(me.phrases, "Follow me") :: number - 1 })
+	console("say Restart at noon")
+	wait("the server's own messages", 4, function() return hear("Restart at noon") end)
+	assert(me.commands and table.find(me.commands, "help") and not table.find(me.commands, "msg"), `knows the commands, but not those that talk: {table.concat(me.commands or {}, " ")}`)
+	table.insert(me.inputs, { "command", "help" }) -- the Roblox server sends these itself, so the game's check refuses them
+	wait("a command answers", 4, function() return hear("Help: Index") end)
+	me.note = nil
+	table.insert(me.inputs, { "command", "minecraft:msg JavaWatcher secret message" })
+	table.insert(me.inputs, { "command", "me secret message" })
+	wait("but not one that talks", 4, function() return me.note end)
+	print("BLOCKED")
+	if process.env.FARLANDS_TEST_MENU then
+		console("testmenu JavaWatcher Thanks!")
+		wait("hears a phrase from Minecraft", 4, function() return #me.said >= 1 and me.said[#me.said].from == "JavaWatcher" and me.phrases[me.said[#me.said].k] == "Thanks!" end)
+		local had = #me.said + #me.system
+		console("testmenu JavaWatcher meet me at the old oak")
+		task.wait(1.5)
+		assert(not hear("old oak") and #me.said + #me.system == had, "a Java player's own words reached Roblox")
+	end
+
+	else
 	local teleports = me.teleports
 	local start = me.state.position
 	me.forward, me.sprint = 1, true
@@ -296,34 +544,7 @@ elseif count == 1 then
 	wait("and back", 3, function() return has(0, "stone") end)
 	assert(me.time and me.held, "told the time of day and the slot in hand")
 
-	-- The bag, a chest, making things and a furnace. `play` sends what the game's own bag code answers to a click.
-	local function play(inputs: { { any } })
-		assert(#inputs > 0, "that click did nothing")
-		for _, i in inputs do push(me, i) end
-	end
-	local function total(name: string): number
-		local n = 0
-		for slot, item in me.bag.items do if item[1] == name and slot ~= me.bag:result() then n += item[2] end end
-		return n
-	end
-	local function find(name: string, from: number, to: number): number?
-		for slot = from, to do if has(slot, name) then return slot end end
-		return nil
-	end
-	local bx, by, bz = math.floor(me.state.position.x) + 1, math.floor(me.state.position.y), math.floor(me.state.position.z)
-	local function open(block: string, kind: string)
-		console(`setblock {bx} {by} {bz} {block}`)
-		wait("there's a " .. kind, 4, function()
-			local look = me.world:look(me.world:get(bx, by, bz) or 0)
-			return look and string.find(block, "^" .. look.name) ~= nil
-		end)
-		push(me, { "use", bx, by, bz, 1, 0.5, 0.875, 0.5 })
-		wait("which opens", 4, function() return me.bag.window.kind == kind end)
-	end
-	local function close()
-		play(me.bag:close())
-		task.wait(0.4)
-	end
+	here()
 	console("clear " .. mc)
 	console(`recipe give {mc} *`)
 	wait("knows every recipe", 6, function()
@@ -405,8 +626,13 @@ elseif count == 1 then
 	wait("got hurt", 5, function() return me.health == 14 end)
 	console("kill " .. mc)
 	wait("died", 5, function() return me.health == 0 end)
+	wait("in plain English", 3, function()
+		for _, line in me.system do if string.find(line, "RobloxTester1 was killed", 1, true) then return true end end
+		return false
+	end)
 	push(me, { "respawn" })
 	wait("respawned", 5, function() return me.health == 20 and me.state.onGround end)
+	end
 else
 	for i, c in clients do
 		c.yaw = (tonumber(i) :: number) * 137 % 360
@@ -450,5 +676,5 @@ running = false
 task.wait(0.2)
 bridge.waitUntil, bridge.retry = 0, nil
 bridge:sync({}, os.clock())
-print("DONE")
+print(`DONE {part}`)
 process.exit(0)

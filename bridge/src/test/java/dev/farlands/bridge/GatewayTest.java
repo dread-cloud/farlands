@@ -54,7 +54,7 @@ class GatewayTest {
     }
 
     private String sync(int batch, long ack, String players) throws Exception {
-        HttpResponse<String> r = post(SECRET, "server-one", "{\"version\":1,\"batch\":" + batch + ",\"ack\":" + ack + ",\"players\":" + players + "}");
+        HttpResponse<String> r = post(SECRET, "server-one", "{\"version\":2,\"batch\":" + batch + ",\"ack\":" + ack + ",\"players\":" + players + "}");
         assertEquals(200, r.statusCode(), r.body());
         return r.body();
     }
@@ -65,7 +65,7 @@ class GatewayTest {
 
     @Test
     void onlyTheSecretGetsIn() throws Exception {
-        String body = "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":[" + player(1, "[]") + "]}";
+        String body = "{\"version\":2,\"batch\":1,\"ack\":0,\"players\":[" + player(1, "[]") + "]}";
         assertEquals(401, post("wrong", "server-one", body).statusCode());
         assertEquals(401, post(SECRET + "x", "server-one", body).statusCode());
         assertTrue(log.isEmpty());
@@ -98,6 +98,43 @@ class GatewayTest {
     }
 
     @Test
+    void textsAreChecked() throws Exception {
+        sync(1, 0, "[" + player(1, "[]") + "]");
+        sync(2, 0, "[" + player(1, "[[\"command\",\"home base\"],[\"name\",4,\"B\u00fcchse\"],[\"fly\",1],[\"phrase\",3],[\"pick\",4,2,1],[\"power\",4,2,6],[\"create\",5,900,64],[\"page\",4,1],[\"copy\",-5,64,9]]") + "]");
+        assertEquals(9, log.size() - 1);
+        int batch = 3;
+        for (String bad : new String[]{"[\"command\",\"a\\nb\"]", "[\"command\",\"\u00a74red\"]", "[\"command\",\"" + "a".repeat(257) + "\"]", "[\"command\",5]", "[\"command\"]", "[\"command\",\"a\",\"b\"]",
+                "[\"name\",4,\"" + "a".repeat(51) + "\"]", "[\"name\",\"x\",\"y\"]", "[\"fly\",\"1\"]", "[\"create\",5,900,1e9]", "[\"slot\",\"3\"]"}) {
+            sync(batch++, 0, "[" + player(1, "[" + bad + "]") + "]");
+            assertEquals(10, log.size(), bad);
+        }
+    }
+
+    @Test
+    void whatIsSeenAndHeardIsToldOnce() throws Exception {
+        sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        Host.Spot at = new Host.Spot(1, 2, 3, 0, 0);
+        com.google.gson.JsonObject baby = new com.google.gson.JsonObject();
+        baby.addProperty("b", 1);
+        for (String who : new String[]{"1", "2"}) {
+            host.spawn(who, "w", 9, "player", "Al", 77, 0.6f, 1.8f, at);
+            host.look(who, 9, baby);
+            host.look(who, 9, baby);
+            host.act(who, 9, 2);
+            host.sound("9 hurt", "w", "entity.cow.hurt", 1, 2, 3, 1, 1);
+            host.once("stock", () -> List.of(new com.google.gson.JsonObject()));
+        }
+        String all = sync(2, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
+        for (String type : new String[]{"spawn", "look", "act", "sound", "stock"}) {
+            assertEquals(1, all.split("\"t\":\"" + type + "\"", -1).length - 1, type + " in " + all);
+        }
+        assertTrue(all.contains("\"u\":77"));
+        host.despawn("1", 9);
+        host.act("2", 9, 1);
+        assertTrue(sync(3, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]").contains("\"a\":1"), "whoever still sees it takes over");
+    }
+
+    @Test
     void recipesAreSentOnce() throws Exception {
         sync(1, 0, "[" + player(1, "[]") + "," + player(2, "[]") + "]");
         host.recipes("1", java.util.Map.of(5, "{\"o\":1}"), List.of(), true);
@@ -111,13 +148,13 @@ class GatewayTest {
 
     @Test
     void nonsenseIsRefused() throws Exception {
-        for (String bad : new String[]{"", "[]", "{}", "nope", "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":5}",
-                "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":[{\"id\":{}}]}"}) {
+        for (String bad : new String[]{"", "[]", "{}", "nope", "{\"version\":2,\"batch\":1,\"ack\":0,\"players\":5}",
+                "{\"version\":2,\"batch\":1,\"ack\":0,\"players\":[{\"id\":{}}]}"}) {
             assertEquals(400, post(SECRET, "server-one", bad).statusCode(), bad);
         }
         assertEquals(426, post(SECRET, "server-one", "{\"version\":9,\"batch\":1,\"ack\":0,\"players\":[]}").statusCode());
         assertEquals(413, post(SECRET, "server-one", " ".repeat(1 << 21)).statusCode());
-        assertEquals(400, post(SECRET, "bad name!", "{\"version\":1,\"batch\":1,\"ack\":0,\"players\":[]}").statusCode());
+        assertEquals(400, post(SECRET, "bad name!", "{\"version\":2,\"batch\":1,\"ack\":0,\"players\":[]}").statusCode());
         assertTrue(log.isEmpty());
     }
 

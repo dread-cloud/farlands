@@ -1,13 +1,23 @@
 package dev.farlands.plugin;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.farlands.bridge.PlayerLink;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.bukkit.Material;
+import org.bukkit.entity.Ageable;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Piglin;
+import org.bukkit.entity.Zoglin;
+import org.bukkit.entity.Zombie;
 
 /**
  * What each block state looks like, read once from the running server, so it matches that exact version.
@@ -27,6 +37,9 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
     private final int[] lasts;
     private final int[] most;
     private final Map<String, float[]> sizes = new HashMap<>();
+    private final Map<String, Integer> babies = new HashMap<>();
+    final int flags, name, nameShown, pose, text, cubeSize, wool, shownBlock; // see data()
+    private static final Pattern NOT_STOCK = Pattern.compile("air|.*command_block.*|structure_(block|void)|jigsaw|barrier|light|debug_stick|test_.*|knowledge_book|spawner|trial_spawner|vault|petrified_oak_slab");
 
     ServerBlocks() throws ReflectiveOperationException {
         Class<?> block = Class.forName("net.minecraft.world.level.block.Block");
@@ -106,11 +119,75 @@ final class ServerBlocks implements PlayerLink.BlockCatalog {
         for (Object type : (Iterable<?>) entityNames) {
             sizes.put(path(key.invoke(entityNames, type)), new float[]{(float) width.invoke(type), (float) height.invoke(type)});
         }
+
+        String mobs = "net.minecraft.world.entity.";
+        flags = data("net.minecraft.world.entity.Entity", "DATA_SHARED_FLAGS_ID");
+        name = data("net.minecraft.world.entity.Entity", "DATA_CUSTOM_NAME");
+        nameShown = data("net.minecraft.world.entity.Entity", "DATA_CUSTOM_NAME_VISIBLE");
+        pose = data("net.minecraft.world.entity.Entity", "DATA_POSE");
+        text = data(mobs + "Display$TextDisplay", "DATA_TEXT_ID");
+        cubeSize = data(mobs + "monster.cubemob.AbstractCubeMob", "ID_SIZE");
+        wool = data(mobs + "animal.sheep.Sheep", "DATA_WOOL_ID");
+        shownBlock = data(mobs + "Display$BlockDisplay", "DATA_BLOCK_STATE_ID");
+        int young = data(mobs + "AgeableMob", "DATA_BABY_ID"), zombie = data(mobs + "monster.zombie.Zombie", "DATA_BABY_ID"),
+                piglin = data(mobs + "monster.piglin.Piglin", "DATA_BABY_ID"), zoglin = data(mobs + "monster.Zoglin", "DATA_BABY_ID");
+        for (EntityType type : EntityType.values()) {
+            Class<?> c = type.getEntityClass();
+            if (c == null || !Ageable.class.isAssignableFrom(c)) continue;
+            babies.put(type.getKey().getKey(), Zombie.class.isAssignableFrom(c) ? zombie : Piglin.class.isAssignableFrom(c) ? piglin : Zoglin.class.isAssignableFrom(c) ? zoglin : young);
+        }
+    }
+
+    /** The number Minecraft sends one of an entity's properties under. */
+    private static int data(String type, String field) throws ReflectiveOperationException {
+        java.lang.reflect.Field f = Class.forName(type).getDeclaredField(field);
+        f.setAccessible(true);
+        Object accessor = f.get(null);
+        return (int) accessor.getClass().getMethod("id").invoke(accessor);
+    }
+
+    /** Where to find out whether one of these is a baby; -1 if they're always the same size. */
+    int baby(String type) {
+        return babies.getOrDefault(type, -1);
+    }
+
+    /** What a creative player can take: [number, name, block], without the tools for running a server; and those blocks' looks. */
+    List<JsonObject> stock() {
+        List<JsonObject> parts = new ArrayList<>();
+        JsonArray all = new JsonArray();
+        JsonObject looks = new JsonObject();
+        for (int i = 1; i < items.length; i++) {
+            if (NOT_STOCK.matcher(items[i]).matches()) continue;
+            JsonArray one = new JsonArray();
+            one.add(i);
+            one.add(items[i]);
+            one.add(itemBlocks[i]);
+            all.add(one);
+            if (itemBlocks[i] != 0) looks.add(Integer.toString(itemBlocks[i]), JsonParser.parseString(described[itemBlocks[i]]));
+            if (all.size() < 250 && i < items.length - 1) continue; // in parts, or it would hold up everyone else's news
+            JsonObject part = new JsonObject();
+            part.add("i", all);
+            part.add("s", looks);
+            looks = new JsonObject();
+            parts.add(part);
+            all = new JsonArray();
+        }
+        return parts;
+    }
+
+    int items() {
+        return items.length;
     }
 
     @Override
     public String describe(int state) {
         return state >= 0 && state < stateCount ? described[state] : "{\"n\":\"unknown\",\"c\":16711935,\"b\":1,\"o\":1}";
+    }
+
+    /** The name of the block a state belongs to. */
+    String name(int state) {
+        String d = describe(state);
+        return d.substring(6, d.indexOf('"', 6)); // {"n":"stone",...
     }
 
     @Override

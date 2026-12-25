@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * One running Roblox server and everything it has been told. Chunks and entities are shared: when
@@ -32,12 +33,16 @@ public final class Host {
 
     private static final class Entity {
         final Map<String, Spot> viewers = new LinkedHashMap<>(); // the first viewer's updates are the ones sent
+        String look = "";
     }
 
     private static final class Slot {
         PlayerLink link; // null once ended
         long attempt;
     }
+
+    private static final long SAME_SOUND_NANOS = 150_000_000;
+    private static final int MOST_SOUNDS = 40; // in that time
 
     public final String id;
     private final PlayerLink.BlockCatalog catalog;
@@ -47,6 +52,8 @@ public final class Host {
     private final Map<String, Slot> slots = new HashMap<>();
     private final BitSet described = new BitSet();
     private final Map<Integer, String> recipes = new HashMap<>();
+    private final Set<String> had = new HashSet<>();
+    private final Map<String, Long> heard = new LinkedHashMap<>();
     private long lastBatch = -1;
     private long acked;
     volatile long lastSeenNanos = System.nanoTime();
@@ -221,7 +228,8 @@ public final class Host {
         outbox.add(null, "{\"t\":\"block\",\"w\":" + quote(world) + ",\"b\":[" + x + "," + y + "," + z + "," + state + "]}");
     }
 
-    public synchronized void spawn(String player, String world, int entity, String type, String name, float width, float height, Spot at) {
+    /** @param user the Roblox user id, if it's one of ours; otherwise 0 */
+    public synchronized void spawn(String player, String world, int entity, String type, String name, long user, float width, float height, Spot at) {
         Entity e = entities.computeIfAbsent(entity, k -> new Entity());
         boolean first = e.viewers.isEmpty();
         e.viewers.put(player, at);
@@ -232,6 +240,7 @@ public final class Host {
         o.addProperty("e", entity);
         o.addProperty("k", type);
         if (name != null) o.addProperty("n", name);
+        if (user != 0) o.addProperty("u", user);
         o.addProperty("wide", width);
         o.addProperty("tall", height);
         outbox.add(null, o.toString());
@@ -245,6 +254,44 @@ public final class Host {
         o.addProperty("t", "move");
         o.addProperty("e", entity);
         outbox.add("move" + entity, o.toString());
+    }
+
+    /** Everything about how an entity looks, besides what kind it is: its size, colour, name, what it holds and wears. */
+    public synchronized void look(String player, int entity, JsonObject look) {
+        Entity e = entities.get(entity);
+        if (e == null || !player.equals(e.viewers.isEmpty() ? null : e.viewers.keySet().iterator().next())) return;
+        String json = look.toString();
+        if (json.equals(e.look)) return;
+        e.look = json;
+        outbox.add("look" + entity, "{\"t\":\"look\",\"e\":" + entity + ",\"l\":" + json + "}");
+    }
+
+    /** An entity did something to be seen: 1 swung its arm, 2 got hurt, 3 died. */
+    public synchronized void act(String player, int entity, int what) {
+        Entity e = entities.get(entity);
+        if (e == null || !player.equals(e.viewers.isEmpty() ? null : e.viewers.keySet().iterator().next())) return;
+        outbox.add("act" + what + "," + entity, "{\"t\":\"act\",\"e\":" + entity + ",\"a\":" + what + "}");
+    }
+
+    /**
+     * A sound somewhere. Every player near it is told by Minecraft; {@code key} is the same for all of them, so
+     * the Roblox server is told once.
+     */
+    public synchronized void sound(String key, String world, String name, double x, double y, double z, float volume, float pitch) {
+        long now = System.nanoTime();
+        heard.values().removeIf(t -> now - t > SAME_SOUND_NANOS);
+        if (heard.putIfAbsent(key, now) != null || heard.size() > MOST_SOUNDS) return;
+        outbox.add(null, "{\"t\":\"sound\",\"w\":" + quote(world) + ",\"n\":" + quote(name) + ",\"at\":[" + Math.round(x * 10) / 10.0 + "," + Math.round(y * 10) / 10.0 + "," + Math.round(z * 10) / 10.0
+                + "],\"v\":" + Math.round(volume * 100) / 100.0 + ",\"r\":" + Math.round(pitch * 100) / 100.0 + "}");
+    }
+
+    /** Things every Roblox server needs one time, such as the list of all items. */
+    public synchronized void once(String what, Supplier<List<JsonObject>> events) {
+        if (!had.add(what)) return;
+        for (JsonObject e : events.get()) {
+            e.addProperty("t", what);
+            outbox.add(null, e.toString());
+        }
     }
 
     public synchronized void despawn(String player, int entity) {

@@ -1,0 +1,262 @@
+-- lune run roblox/tests/server <place file>
+-- Runs the built game's server script in a pretend Roblox, with a stand-in for the plugin: who joins and leaves,
+-- what is passed on, and that everything players wrote goes through Roblox's filter first.
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local process = require("@lune/process")
+local roblox = require("@lune/roblox") :: any
+local serde = require("@lune/serde")
+
+local passed = 0
+local function check(name: string, ok: any, detail: any?)
+	if not ok then
+		print(`FAILED: {name}{if detail ~= nil then ` ({detail})` else ""}`)
+		process.exit(1)
+	end
+	passed += 1
+end
+
+local now = 100
+local waiting: { { thread: thread, at: number, from: number } } = {}
+local function resume(thread: thread, ...: any)
+	local ok, problem = coroutine.resume(thread, ...)
+	if not ok then
+		print(`FAILED: {problem}\n{debug.traceback(thread)}`)
+		process.exit(1)
+	end
+end
+local task = {
+	wait = function(t: number?): number
+		table.insert(waiting, { thread = coroutine.running(), at = now + (t or 0), from = now })
+		return coroutine.yield()
+	end,
+	spawn = function(f: any, ...: any) resume(coroutine.create(f), ...) end,
+}
+local function pass(seconds: number)
+	local till = now + seconds
+	while now < till do
+		now += 0.05
+		local due = waiting
+		waiting = {}
+		for _, w in due do
+			if w.at <= now then resume(w.thread, now - w.from) else table.insert(waiting, w) end
+		end
+	end
+end
+local function signal(): any
+	local s = { listeners = {} } :: any
+	function s.Connect(_: any, f: any) table.insert(s.listeners, f) end
+	function s.Fire(_: any, ...: any) for _, f in s.listeners do resume(coroutine.create(f), ...) end end
+	return s
+end
+
+---------------------------------------------------------------- the services
+local place = roblox.deserializePlace(fs.readFile(process.args[1] or "dist/Farlands.rbxlx"))
+local commands: { [string]: any } = {}
+local fromClient = signal()
+roblox.implementProperty("RemoteEvent", "OnServerEvent", function() return fromClient end)
+roblox.implementProperty("TextChatCommand", "Triggered", function(self: any)
+	commands[self.PrimaryAlias] = commands[self.PrimaryAlias] or signal()
+	return commands[self.PrimaryAlias]
+end)
+local got: { [string]: { { any } } } = {} -- what each player's device was sent
+roblox.implementMethod("RemoteEvent", "FireClient", function(_: any, player: any, list: { { any } })
+	for _, m in list do table.insert(got[player.Name], m) end
+end)
+
+local here: { any } = {}
+local players = { PlayerAdded = signal(), PlayerRemoving = signal(), CharacterAutoLoads = true } :: any
+function players.GetPlayers() return table.clone(here) end
+function players.GetPlayerByUserId(_: any, id: number)
+	for _, p in here do if p.UserId == id then return p end end
+	return nil
+end
+local function join(name: string, id: number): any
+	local p = { Name = name, UserId = id, attributes = {} } :: any
+	function p.GetAttribute(_: any, k: string) return p.attributes[k] end
+	function p.SetAttribute(_: any, k: string, v: any) p.attributes[k] = v end
+	got[name] = {}
+	table.insert(here, p)
+	players.PlayerAdded:Fire(p)
+	return p
+end
+
+local filtered: { string } = {}
+local filterWorks = true
+local text = {
+	FilterStringAsync = function(_: any, s: string, by: number)
+		assert(type(by) == "number", "filtered for nobody")
+		table.insert(filtered, s)
+		if not filterWorks then error("Roblox's filter is down") end
+		return { GetNonChatStringForBroadcastAsync = function() return (string.gsub(s, "badword", "#######")) end }
+	end,
+}
+
+-- The plugin's side
+local requests: { any } = {}
+local answers: { any } = {} -- events to send next
+local seq, status = 0, 200
+local http = {
+	GetSecret = function(_: any, name: string)
+		check("asks for the right secret", name == "FarlandsSecret")
+		return { AddPrefix = function(_: any, prefix: string) return prefix .. "(secret)" end }
+	end,
+	GenerateGUID = function() return "0000-1111" end,
+	JSONEncode = function(_: any, v: any) return serde.encode("json", v) end,
+	JSONDecode = function(_: any, s: string) return serde.decode("json", s) end,
+	RequestAsync = function(_: any, r: any)
+		check("asks properly", r.Method == "POST" and string.sub(r.Url, -8) == "/v1/sync" and r.Headers.Authorization == "Bearer (secret)")
+		table.insert(requests, serde.decode("json", r.Body))
+		if status ~= 200 then return { StatusCode = status, Body = "" } end
+		seq += 1
+		local events = answers
+		answers = {}
+		return { StatusCode = 200, Body = serde.encode("json", { version = requests[#requests].version, seq = seq, more = false, events = events }) }
+	end,
+}
+local function sent(id: number, kind: string): { { any } } -- what the plugin was told by a player; forgets it all
+	local out = {}
+	for _, r in requests do
+		for _, p in r.players do
+			if p.id ~= tostring(id) then continue end
+			for i = #p.inputs, 1, -1 do
+				if p.inputs[i][1] == kind then table.insert(out, table.remove(p.inputs, i)) end
+			end
+		end
+	end
+	return out
+end
+local function told(name: string, kind: string): any -- the newest message of a kind to a device
+	for i = #got[name], 1, -1 do if got[name][i][1] == kind then return got[name][i][2] end end
+	return nil
+end
+
+local closing: any = nil
+local services: { [string]: any } = { HttpService = http, Players = players, TextService = text, RunService = { IsStudio = function() return true end } }
+local game = {
+	JobId = "",
+	GetService = function(_: any, name: string) return services[name] or place:GetService(name) end,
+	BindToClose = function(_: any, f: any) closing = f end,
+}
+
+---------------------------------------------------------------- the scripts
+local env: { [string]: any } = { game = game, workspace = place:GetService("Workspace"), task = task, os = { clock = function() return now end }, warn = function(...) print("FAILED: a warning:", ...) process.exit(1) end }
+for _, name in { "CFrame", "Color3", "Enum", "Instance", "Vector2", "Vector3" } do env[name] = roblox[name] end
+local loaded: { [string]: any } = {}
+local function run(module: any): any
+	local name = module:GetFullName()
+	if loaded[name] == nil then
+		local mine = table.clone(env)
+		mine.script = module
+		mine.require = function(what: any): any
+			return run(if type(what) == "string" then module.Parent[string.match(what, "[^/]+$")] else what)
+		end
+		loaded[name] = luau.load(module.Source, { debugName = name, environment = mine, injectGlobals = true })() or true
+	end
+	return loaded[name]
+end
+local main = place:GetService("ServerScriptService").Farlands:FindFirstChildOfClass("Script")
+task.spawn(function() run(main) end)
+local remote = place:GetService("ReplicatedStorage"):FindFirstChild("Farlands")
+check("there's a way in", remote and remote.ClassName == "RemoteEvent" and remote:GetAttribute("Radius") == 4)
+
+---------------------------------------------------------------- joining
+pass(1)
+check("quiet with nobody here", #requests == 0, #requests)
+local a, b = join("Ann", 11), join("Bob", 22)
+check("everyone gets a body for the camera", a.Character.PrimaryPart.Anchored and a.Character.PrimaryPart.Transparency == 1 and not players.CharacterAutoLoads)
+pass(0.5)
+check("nobody joins before their game listens", #requests == 0)
+fromClient:Fire(a, "ready")
+fromClient:Fire(b, "ready")
+pass(1)
+local last = requests[#requests]
+check("both join", #last.players == 2 and last.version == 2 and last.players[1].attempt == 1)
+check("about seven requests a second", #requests >= 6 and #requests <= 8, #requests)
+
+---------------------------------------------------------------- what devices send
+fromClient:Fire(a, { { "slot", 3 }, { "slot", 99 }, { "command", "op Ann" }, { "phrase", 2 }, "nonsense", { "say", "hi" } })
+fromClient:Fire(a, "op")
+fromClient:Fire(a, 5)
+pass(0.5)
+check("a good input is passed on once", #sent(11, "slot") == 1)
+check("a phrase too", #sent(11, "phrase") == 1)
+check("a device can't send commands itself", #sent(11, "command") == 0 and #sent(11, "say") == 0)
+local flood = {}
+for i = 1, 40 do flood[i] = { "slot", i % 9 } end
+for _ = 1, 20 do fromClient:Fire(b, flood) end
+pass(1)
+local many = #sent(22, "slot")
+check("a flood is cut off", many <= 130, many)
+pass(3)
+
+---------------------------------------------------------------- names for items
+fromClient:Fire(a, { { "name", 4, "Old badword" } })
+pass(0.5)
+check("a bad name isn't sent", #sent(11, "name") == 0 and filtered[#filtered] == "Old badword")
+check("and they hear why", string.find(told("Ann", "note").text, "allow", 1, true))
+pass(61)
+fromClient:Fire(a, { { "name", 4, "Old Faithful" } })
+fromClient:Fire(a, { { "name", 4, "Again" } })
+pass(0.5)
+local names = sent(11, "name")
+check("a good one is, once a minute", #names == 1 and names[1][3] == "Old Faithful", #names)
+check("and they hear when they can again", string.find(told("Ann", "note").text, "seconds", 1, true))
+
+---------------------------------------------------------------- commands in Roblox's chat
+answers = { { t = "commands", p = "11", list = { "home", "help", "Spawn" } } }
+pass(0.5)
+check("offers what the server has", commands["/home"] and commands["/Spawn"] and commands["/mc"])
+check("but not over Roblox's own", commands["/help"] == nil)
+local chat = place:GetService("TextChatService")
+check("as Roblox's own chat commands", chat:FindFirstChild("Minecraft_home").ClassName == "TextChatCommand")
+local function typed(alias: string, who: any, line: string): any
+	commands[alias]:Fire({ UserId = who.UserId }, line)
+	pass(1.2)
+	return sent(who.UserId, "command")
+end
+local c = typed("/home", a, "/home my base")
+check("a command goes through", #c == 1 and c[1][2] == "home my base")
+c = typed("/mc", b, "/mc help 2")
+check("and with /mc in front", #c == 1 and c[1][2] == "help 2")
+check("not with bad words", #typed("/home", a, "/home badword") == 0)
+check("or nothing at all", #typed("/mc", a, "/mc") == 0)
+check("or colour codes", #typed("/mc", a, "/mc me \u{A7}cred") == 0)
+filterWorks = false
+check("nor when the filter is down", #typed("/home", a, "/home my base") == 0)
+filterWorks = true
+commands["/home"]:Fire({ UserId = 11 }, "/home")
+commands["/home"]:Fire({ UserId = 11 }, "/home")
+pass(1.2)
+check("one a second", #sent(11, "command") == 1)
+commands["/home"]:Fire({ UserId = 999 }, "/home") -- someone who has just left
+
+---------------------------------------------------------------- texts from Minecraft
+answers = { { t = "system", p = "11", text = "Steve badword joined" }, { t = "health", p = "22", health = 12, food = 20 } }
+pass(1)
+local line, word = told("Ann", "system"), told("Ann", "word")
+check("a line from the server arrives", line ~= nil)
+check("with its text filtered", word and word[2] == "Steve ####### joined", word and word[2])
+check("never as it was", not string.find(serde.encode("json", got), "badword", 1, true))
+check("only for whom it's meant", told("Bob", "system") == nil and told("Bob", "health").health == 12 and told("Ann", "health") == nil)
+
+---------------------------------------------------------------- trouble, and leaving
+status = 500
+pass(3)
+check("they see that Minecraft is away", a.attributes.Problem ~= nil)
+status = 200
+pass(20)
+check("and that it's back", a.attributes.Problem == nil, a.attributes.Problem)
+fromClient:Fire(a, "rejoin")
+pass(0.5)
+last = requests[#requests]
+check("can join again", (last.players[1].id == "11" and last.players[1] or last.players[2]).attempt == 2)
+table.remove(here, 2)
+players.PlayerRemoving:Fire(b)
+pass(0.5)
+check("who leaves is gone", #requests[#requests].players == 1)
+local count = #requests
+resume(coroutine.create(closing))
+check("closing takes everyone out", #requests == count + 1 and #requests[#requests].players == 0)
+print(`{passed} checks passed`)
+process.exit(0)

@@ -10,7 +10,10 @@ import org.geysermc.mcprotocollib.network.event.session.SessionAdapter;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.network.session.ClientNetworkSession;
 import org.geysermc.mcprotocollib.protocol.MinecraftProtocol;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundDisguisedChatPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerInfoUpdatePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.*;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerPositionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.*;
@@ -59,6 +62,9 @@ public final class JavaWatcher {
                         }
                     }
                     case ClientboundBlockUpdatePacket p -> say("block " + p.getEntry().getPosition() + " is now " + p.getEntry().getBlock());
+                    case ClientboundPlayerChatPacket p -> say("chat " + names.get(p.getSender()) + ": " + p.getContent());
+                    case ClientboundDisguisedChatPacket p -> say("chat " + p.getName() + ": " + p.getMessage());
+                    case ClientboundSystemChatPacket p -> say("told " + p.getContent());
                     default -> {
                     }
                 }

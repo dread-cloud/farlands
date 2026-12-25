@@ -1,19 +1,24 @@
 --!strict
 --!native
--- Minecraft's walking, jumping, stepping and swimming, one 1/20 s tick at a time, so the server agrees
+-- Minecraft's walking, jumping, stepping, swimming, climbing and flying, one 1/20 s tick at a time, so the server agrees
 -- with where Roblox says the player is. Adapted from Mineblox's Prediction.luau (MIT, see NOTICE.md).
 -- Plain Luau, no Roblox calls. Yaw is Minecraft's, in degrees: 0 faces +z, 90 faces -x.
 local World = require("./World")
 
 export type Vec = { x: number, y: number, z: number }
 export type State = { position: Vec, velocity: Vec, onGround: boolean, jumpDelay: number, blocked: boolean, fluid: string? }
-export type Input = { forward: number, left: number, yaw: number, jump: boolean, sneak: boolean, sprint: boolean }
+export type Input = { forward: number, left: number, yaw: number, jump: boolean, sneak: boolean, sprint: boolean, flying: boolean? }
+-- What the server says about this player: how fast they walk and fly, and the strength of effects on them, from 1
+export type Pace = { speed: number, fly: number, jump_boost: number?, levitation: number?, slow_falling: number? }
 
 local Physics = {}
 Physics.WIDTH = 0.6
 Physics.HEIGHT = 1.8
 Physics.EYE = 1.62
+Physics.USUAL = { speed = 0.1, fly = 0.05 } :: Pace
 local STEP = 0.6
+local CLIMB: { [string]: boolean } = { ladder = true, vine = true, scaffolding = true, weeping_vines = true, weeping_vines_plant = true, twisting_vines = true, twisting_vines_plant = true, cave_vines = true, cave_vines_plant = true }
+local STICKY: { [string]: boolean } = { soul_sand = true, honey_block = true }
 local HALF = Physics.WIDTH / 2
 
 local function clip(a: { number }, b: { number }, axis: number, d: number): number
@@ -50,14 +55,19 @@ function Physics.start(position: Vec): State
 	return { position = table.clone(position), velocity = { x = 0, y = 0, z = 0 }, onGround = false, jumpDelay = 0, blocked = false }
 end
 
-function Physics.step(state: State, input: Input, world: World.World): State
+function Physics.step(state: State, input: Input, world: World.World, given: Pace?): State
+	local pace = given or Physics.USUAL
+	local flying = input.flying == true
 	local p, v = state.position, table.clone(state.velocity)
 	local bx, bz = math.floor(p.x), math.floor(p.z)
 	-- Ground that hasn't arrived yet: hold still instead of falling through it.
 	if world:get(bx, math.floor(p.y), bz) == nil then return state end
 
 	local ground = state.onGround
-	local fluid = world:look(world:get(bx, math.floor(p.y + 0.4), bz) or 0).fluid
+	local fluid = if flying then nil else world:look(world:get(bx, math.floor(p.y + 0.4), bz) or 0).fluid
+	local inside = world:look(world:get(bx, math.floor(p.y), bz) or 0).name
+	local climbing = not flying and not fluid and CLIMB[inside] == true
+	local sneak = input.sneak and not flying
 	local forward, left = input.forward, input.left
 	local length = math.sqrt(forward * forward + left * left)
 	if length > 1 then
@@ -66,17 +76,18 @@ function Physics.step(state: State, input: Input, world: World.World): State
 	end
 	forward *= 0.98
 	left *= 0.98
-	if input.sneak then
+	if sneak then
 		forward *= 0.3
 		left *= 0.3
 	end
-	local sprint = input.sprint and forward > 0 and not input.sneak
+	local sprint = input.sprint and forward > 0 and not sneak
 
 	local below = world:look(world:get(bx, math.floor(p.y - 0.5000001), bz) or 0).name
 	local slip = if string.find(below, "ice", 1, true) then 0.98 else 0.6
 	local drag = if ground then slip * 0.91 else 0.91
 	local push = if fluid then 0.02
-		elseif ground then 0.1 * (if sprint then 1.3 else 1) * (0.21600002 / slip ^ 3)
+		elseif flying then pace.fly * (if sprint then 2 else 1)
+		elseif ground then pace.speed * (if sprint then 1.3 else 1) * (0.21600002 / slip ^ 3)
 		else (if sprint then 0.025999999 else 0.02)
 
 	for _, axis in { "x", "y", "z" } do
@@ -85,12 +96,14 @@ function Physics.step(state: State, input: Input, world: World.World): State
 	local yaw = math.rad(input.yaw)
 	local sin, cos = math.sin(yaw), math.cos(yaw)
 	local jumpDelay = math.max(0, state.jumpDelay - 1)
-	if not input.jump then
+	if flying then
+		v.y += ((if input.jump then 1 else 0) - (if input.sneak then 1 else 0)) * pace.fly * 3
+	elseif not input.jump then
 		jumpDelay = 0
 	elseif fluid then
 		v.y += 0.04
 	elseif ground and jumpDelay == 0 then
-		v.y = 0.42
+		v.y = 0.42 + 0.1 * (pace.jump_boost or 0)
 		jumpDelay = 10
 		if sprint then
 			v.x -= sin * 0.2
@@ -100,12 +113,20 @@ function Physics.step(state: State, input: Input, world: World.World): State
 	v.x += (left * cos - forward * sin) * push
 	v.z += (forward * cos + left * sin) * push
 
+	if climbing then
+		v.x, v.z = math.clamp(v.x, -0.15, 0.15), math.clamp(v.z, -0.15, 0.15)
+		v.y = math.max(v.y, if sneak and inside ~= "scaffolding" then 0 else -0.15)
+	elseif inside == "cobweb" and not flying then
+		v.x, v.y, v.z = v.x * 0.25, v.y * 0.05, v.z * 0.25
+	end
+	local rising = v.y
+
 	local boxes = world:solids(
 		p.x - HALF + math.min(0, v.x) - 0.1, p.y + math.min(0, v.y) - STEP, p.z - HALF + math.min(0, v.z) - 0.1,
 		p.x + HALF + math.max(0, v.x) + 0.1, p.y + Physics.HEIGHT + math.max(STEP, v.y), p.z + HALF + math.max(0, v.z) + 0.1)
 
 	-- Sneaking never walks off an edge.
-	if input.sneak and ground and v.y <= 0 then
+	if sneak and ground and v.y <= 0 then
 		local function overEdge(dx: number, dz: number): boolean
 			local _, m = slide({ x = p.x + dx, y = p.y, z = p.z + dz }, 0, -STEP, 0, boxes)
 			return m[2] == -STEP
@@ -139,7 +160,18 @@ function Physics.step(state: State, input: Input, world: World.World): State
 	if moved[3] ~= v.z then v.z = 0 end
 	if moved[2] ~= v.y then v.y = 0 end
 
-	if fluid then
+	if hitGround and STICKY[below] then
+		v.x *= 0.4
+		v.z *= 0.4
+	end
+	if climbing and (blocked or input.jump) then v.y = 0.2 end
+	if inside == "cobweb" and not flying then v.x, v.y, v.z = 0, 0, 0 end
+
+	if flying then
+		v.x *= 0.91
+		v.z *= 0.91
+		v.y = rising * 0.6
+	elseif fluid then
 		local slow = if fluid == "water" then 0.8 else 0.5
 		v.x *= slow
 		v.z *= slow
@@ -148,7 +180,13 @@ function Physics.step(state: State, input: Input, world: World.World): State
 	else
 		v.x *= drag
 		v.z *= drag
-		v.y = (v.y - 0.08) * 0.98
+		local lift = pace.levitation
+		if lift then
+			v.y += (0.05 * lift - v.y) * 0.2
+		else
+			v.y -= if pace.slow_falling and v.y <= 0 then 0.01 else 0.08
+		end
+		v.y *= 0.98
 	end
 	return { position = at, velocity = v, onGround = hitGround, jumpDelay = jumpDelay, blocked = blocked, fluid = fluid }
 end

@@ -39,6 +39,7 @@ import org.geysermc.mcprotocollib.protocol.codec.MinecraftCodec;
 public final class FarlandsPlugin extends JavaPlugin implements Listener {
     private final Set<MinecraftSession> sessions = ConcurrentHashMap.newKeySet();
     private ServerBlocks blocks;
+    private Chat chat;
     private LocalJoin join;
     private Gateway gateway;
     private ScheduledExecutorService clock;
@@ -99,6 +100,8 @@ public final class FarlandsPlugin extends JavaPlugin implements Listener {
             blocks = new ServerBlocks();
             biomeCount = (int) RegistryAccess.registryAccess().getRegistry(RegistryKey.BIOME).stream().count();
             join = new LocalJoin();
+            chat = new Chat(getConfig(), sessions, getLogger());
+            getServer().getPluginManager().registerEvents(chat, this);
             gateway = new Gateway(new Gateway.Settings(getConfig().getString("bind", "127.0.0.1"), getConfig().getInt("port", 8790), secret,
                     getConfig().getInt("max-roblox-servers", 10), getConfig().getInt("max-players-per-roblox-server", 50)),
                     this::connect, blocks, getLogger());
@@ -136,6 +139,16 @@ public final class FarlandsPlugin extends JavaPlugin implements Listener {
 
     ServerBlocks blocks() {
         return blocks;
+    }
+
+    Chat chat() {
+        return chat;
+    }
+
+    /** Says it as if they'd typed it, so chat plugins treat it like anyone else's. */
+    void speak(UUID who, String text) {
+        Player p = Bukkit.getPlayer(who);
+        if (p != null) p.getScheduler().run(this, task -> p.chat(text), null);
     }
 
     int biomeCount() {

@@ -18,8 +18,12 @@ function Replicator.new(send: Send, radius: number)
 		chunks = {} :: { [string]: { [string]: Chunk } },
 		looks = {} :: { any },
 		entities = {} :: { [number]: any },
+		dressed = {} :: { [number]: any }, -- the last word on how each of them looks
 		viewers = {} :: { [string]: Viewer },
 		recipes = {} :: { any },
+		phrases = nil :: any, -- what can be said to Minecraft's players
+		stock = {} :: { any }, -- every item, for creative players
+		stocked = {} :: { [string]: number }, -- how many parts of that each player has had
 		taught = {} :: { [string]: number }, -- how many of those each player has had
 	}, Replicator)
 end
@@ -30,6 +34,7 @@ export type Replicator = typeof(Replicator.new(nil :: any, 0))
 function Replicator.remove(self: Replicator, player: string)
 	self.viewers[player] = nil
 	self.taught[player] = nil
+	self.stocked[player] = nil
 end
 
 function Replicator.moved(self: Replicator, player: string, x: number, y: number, z: number)
@@ -80,7 +85,22 @@ function Replicator.event(self: Replicator, e: any)
 		end
 	elseif t == "spawn" then
 		self.entities[e.e] = e
+		self.dressed[e.e] = nil
 		each(self, e.w, nil, "spawn", e)
+	elseif t == "look" then
+		local entity = self.entities[e.e]
+		if entity then
+			self.dressed[e.e] = e
+			each(self, entity.w, nil, "look", e)
+		end
+	elseif t == "act" then
+		local entity = self.entities[e.e]
+		if entity then each(self, entity.w, nil, "act", { e.e, e.a }) end
+	elseif t == "sound" then
+		local reach = 16 * math.clamp(e.v, 1, 4)
+		for id, v in self.viewers do
+			if v.world == e.w and (v.x - e.at[1]) ^ 2 + (v.y - e.at[2]) ^ 2 + (v.z - e.at[3]) ^ 2 < reach * reach then self.send(id, "sound", { e.n, e.at, e.v, e.r }) end
+		end
 	elseif t == "move" then
 		local entity = self.entities[e.e]
 		if entity then
@@ -91,6 +111,7 @@ function Replicator.event(self: Replicator, e: any)
 		local entity = self.entities[e.e]
 		if entity then
 			self.entities[e.e] = nil
+			self.dressed[e.e] = nil
 			each(self, entity.w, nil, "despawn", e.e)
 		end
 	elseif t == "recipes" then
@@ -107,12 +128,33 @@ function Replicator.event(self: Replicator, e: any)
 		self.viewers[e.p] = { world = e.w, x = 0, y = 0, z = 0, chunks = {}, looks = 0 }
 		self.send(e.p, "world", e)
 		for _, entity in self.entities do
-			if entity.w == e.w then self.send(e.p, "spawn", entity) end
+			if entity.w ~= e.w then continue end
+			self.send(e.p, "spawn", entity)
+			if self.dressed[entity.e] then self.send(e.p, "look", self.dressed[entity.e]) end
 		end
+		if self.phrases then self.send(e.p, "phrases", self.phrases) end
+	elseif t == "phrases" then
+		self.phrases = e
+		for id in self.viewers do self.send(id, t, e) end
+	elseif t == "stock" then
+		table.insert(self.stock, { i = e.i, s = e.s })
+		for id, had in self.stocked do Replicator.supply(self, id, had) end
+	elseif t == "able" then
+		self.send(e.p, t, e)
+		if e.creative then Replicator.supply(self, e.p, self.stocked[e.p] or 0) end
 	elseif e.p then
 		if t == "teleport" then self:moved(e.p, e.at[1], e.at[2], e.at[3]) end
 		self.send(e.p, t, e)
 	end
+end
+
+-- The parts of the list of items a creative player hasn't had yet
+function Replicator.supply(self: Replicator, player: string, had: number)
+	while had < #self.stock do
+		had += 1
+		self.send(player, "stock", self.stock[had])
+	end
+	self.stocked[player] = had
 end
 
 -- Block descriptions this player hasn't had yet. Always sent before the blocks that use them.

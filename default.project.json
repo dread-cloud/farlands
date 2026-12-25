@@ -15,6 +15,7 @@
       },
       "StarterPlayerScripts": { "Farlands": { "$path": "roblox/src/client" } }
     },
+    "TextChatService": { "$properties": { "ChatVersion": "TextChatService", "CreateDefaultTextChannels": true, "CreateDefaultCommands": true } },
     "HttpService": { "$properties": { "HttpEnabled": true } },
     "Lighting": { "$properties": { "GlobalShadows": false, "Ambient": [0.55, 0.55, 0.6], "OutdoorAmbient": [0.6, 0.6, 0.65], "Brightness": 2, "ClockTime": 13, "EnvironmentDiffuseScale": 0, "EnvironmentSpecularScale": 0 } }
   }

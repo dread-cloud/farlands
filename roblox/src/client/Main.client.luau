@@ -22,6 +22,8 @@ local Hud = require(script.Parent.Hud)
 local IconSheet = require(script.Parent.IconSheet)
 local Renderer = require(script.Parent.Renderer)
 local Sky = require(script.Parent.Sky)
+local Sounds = require(script.Parent.Sounds)
+local Talk = require(script.Parent.Talk)
 local Window = require(script.Parent.Window)
 
 local REACH, HIT_REACH = 4.5, 3
@@ -51,7 +53,12 @@ local before: Physics.Vec = { x = 0, y = 0, z = 0 }
 local bag = Bag.new()
 local recipes = Recipes.new()
 local words: { [number]: string } = {} -- names and texts from Minecraft, once Roblox has checked them
-local entities = Entities.new(renderer, words)
+local sounds = Sounds.new(renderer)
+local entities = Entities.new(renderer, words, world.looks, function(at) sounds:play("step", at, 0.6) end)
+local pace: Physics.Pace = table.clone(Physics.USUAL)
+local mayFly, flying = false, false
+local walked = 0 -- since the last footstep
+local shows: { title: any, line: number? } = { title = nil, line = nil } -- texts waiting to be checked
 local slot, health, food, creative = 0, 20, 20, false
 local loading: number? = os.clock() -- since when; nil once there's a world to stand in
 local gone = false -- not in Minecraft right now
@@ -65,6 +72,7 @@ local controls: Controls.Controls
 local hud: Hud.Hud
 local icons: IconSheet.IconSheet? = nil
 local window: Window.Window
+local talk: Talk.Talk
 local function item(): Bag.Item? -- in the hand
 	return bag:get(slot)
 end
@@ -116,6 +124,7 @@ local function place(s: Physics.State, hit: Aim.Hit, now: number)
 	if there == nil or not world:look(there).replaceable then return end
 	local p, half = s.position, Physics.WIDTH / 2
 	if x < p.x + half and x + 1 > p.x - half and z < p.z + half and z + 1 > p.z - half and y < p.y + Physics.HEIGHT and y + 1 > p.y then return end
+	sounds:play(`block.{world.looks[block].name}.place`, { x + 0.5, y + 0.5, z + 0.5 })
 	world:guess(x, y, z, block, now + 1.5)
 	renderer:block(x, y, z)
 end
@@ -160,17 +169,35 @@ controls = Controls.new({
 	end,
 	bag = function()
 		if not playing() or window.visible then return end
+		talk:hide()
 		controls:drop()
 		controls.busy = true
 		hud.bar.Visible = false
 		window:show()
 	end,
+	talk = function()
+		if window.visible or gone then return end
+		if talk.visible then
+			talk:hide()
+			return
+		end
+		controls:drop()
+		controls.busy = true
+		talk:show(controls:device() == "gamepad")
+		controls.busy = talk.visible
+	end,
+	copy = function()
+		local s = playing()
+		local hit = if s then target(s, nil) else nil
+		if hit then send("copy", hit.x, hit.y, hit.z) end
+	end,
 })
+talk = Talk.new(words, function(n) send("phrase", n) end, function() controls.busy = window.visible end)
 window = Window.new(bag, recipes, world, words, {
 	send = send,
 	open = function() controls.does.bag() end,
 	closed = function()
-		controls.busy = false
+		controls.busy = talk.visible
 		hud.bar.Visible = true
 	end,
 	device = function() return controls:device() end,
@@ -219,7 +246,9 @@ local on: { [string]: (any) -> () } = {
 		renderer:clear()
 		entities:clear()
 		entities.me = w.e
-		creative = w.mode == "creative"
+		pace.jump_boost, pace.levitation, pace.slow_falling = nil, nil, nil
+		talk:hide()
+		window.book = nil
 		state = nil
 		dig = nil
 		usingItem = false
@@ -240,7 +269,28 @@ local on: { [string]: (any) -> () } = {
 		send("teleported", t.id)
 	end,
 	push = function(p)
-		if state then state.velocity = { x = p.v[1], y = p.v[2], z = p.v[3] } end
+		local v = if state then state.velocity else nil
+		if state and v then state.velocity = if p.more then { x = v.x + p.v[1], y = v.y + p.v[2], z = v.z + p.v[3] } else { x = p.v[1], y = p.v[2], z = p.v[3] } end
+	end,
+	pace = function(p)
+		pace = { speed = p.speed, fly = pace.fly, jump_boost = p.jump_boost, levitation = p.levitation, slow_falling = p.slow_falling }
+	end,
+	able = function(a)
+		creative, mayFly, flying = a.creative, a.may, a.flying
+		pace.fly = a.speed
+		window.creative = creative
+		hud:creative(creative)
+		window.dirty = true
+	end,
+	stock = function(s)
+		world:addLooks(s.s)
+		for _, i in s.i do table.insert(window.stock, i) end
+		window.dirty = true
+	end,
+	xp = function(x)
+		window.level = x.level
+		window.dirty = true
+		hud:experience(x.level, x.part)
 	end,
 	health = function(h)
 		health, food = h.health, h.food
@@ -260,6 +310,8 @@ local on: { [string]: (any) -> () } = {
 	window = function(w)
 		if not w.kind and bag.window.id == 0 then return end -- closed here already
 		bag:open(w)
+		window.choices, window.book = {}, nil
+		talk:hide()
 		if w.kind then
 			controls:drop()
 			controls.busy = true
@@ -273,6 +325,24 @@ local on: { [string]: (any) -> () } = {
 		if p.id == bag.window.id then bag.values = p.values end
 		window.dirty = true
 	end,
+	choices = function(c)
+		if c.id ~= bag.window.id then return end
+		window.choices = c.list
+		if c.kind ~= "merchant" then window.picked = nil end -- there only what's sold out changes
+		window.dirty = true
+	end,
+	book = function(b)
+		if b.id ~= bag.window.id then return end
+		window.book = b
+		if b.id ~= 0 then
+			window.dirty = true
+			return
+		end
+		controls:drop()
+		controls.busy = true
+		hud.bar.Visible = false
+		window:show()
+	end,
 	recipes = function(r) recipes:add(r) end,
 	known = function(k)
 		recipes:learn(k)
@@ -283,7 +353,26 @@ local on: { [string]: (any) -> () } = {
 		if gone and reason == w[1] then hud:say(w[2], "Join again") end
 		entities:word(w[1], w[2])
 		showQuick()
+		local t = shows.title
+		if t and words[t.title] and words[t.sub] then
+			shows.title = nil
+			hud:big(words[t.title], words[t.sub], t.ticks / 20)
+		end
+		if shows.line == w[1] then hud:above(w[2]) end
 	end,
+	title = function(t)
+		if words[t.title] and words[t.sub] then hud:big(words[t.title], words[t.sub], t.ticks / 20) else shows.title = t end
+	end,
+	bar = function(b)
+		shows.line = b.text
+		if words[b.text] then hud:above(words[b.text]) end
+	end,
+	system = function(s) talk:system(s.text) end,
+	said = function(s) talk:said(s.from, s.k, entities:part(s.e)) end,
+	phrases = function(p) talk:offer(p.list) end,
+	sound = function(s) sounds:play(s[1], s[2], s[3], s[4]) end,
+	look = function(l) entities:look(l.e, l.l) end,
+	act = function(a) entities:act(a[1], a[2]) end,
 	note = function(n) hud:tell(n.text) end,
 	held = function(h) -- the slot Minecraft remembers they had
 		slot = h.slot
@@ -329,6 +418,7 @@ local function digging(s: Physics.State, now: number)
 	local part = if ticks == 0 then 1 else (now - dig.started) / (ticks * TICK)
 	hud:digging(part, controls.point)
 	if part >= 1 then -- show it now; the server's answer follows
+		sounds:play(`block.{world:look(hit.state).name}.break`, { dig.x + 0.5, dig.y + 0.5, dig.z + 0.5 })
 		world:guess(dig.x, dig.y, dig.z, 0, now + 2)
 		renderer:block(dig.x, dig.y, dig.z)
 		dig = nil
@@ -347,10 +437,25 @@ local function step(now: number)
 		local moves = controls:moves(held ~= nil and held[4] == 1)
 		local look = (workspace.CurrentCamera :: Camera).CFrame.LookVector
 		local yaw, pitch = math.deg(math.atan2(-look.X, look.Z)), -math.deg(math.asin(math.clamp(look.Y, -1, 1)))
-		local sprint = moves.sprint and food > 6
+		local sprint = moves.sprint and (food > 6 or creative)
 		before = s.position
-		local after = Physics.step(s, { forward = moves.forward, left = moves.left, yaw = yaw, jump = moves.jump, sneak = moves.sneak, sprint = sprint }, world)
+		if moves.twice and mayFly then
+			flying = not flying
+			send("fly", if flying then 1 else 0)
+		end
+		local after = Physics.step(s, { forward = moves.forward, left = moves.left, yaw = yaw, jump = moves.jump, sneak = moves.sneak, sprint = sprint, flying = flying }, world, pace)
 		state = after
+		if flying and after.onGround then
+			flying = false
+			send("fly", 0)
+		end
+		if after.onGround and not moves.sneak then
+			walked += math.sqrt((after.position.x - before.x) ^ 2 + (after.position.z - before.z) ^ 2)
+			if walked > 1.8 then
+				walked = 0
+				sounds:play("step", nil, 0.7)
+			end
+		end
 		local p = after.position
 		send("move", p.x, p.y, p.z, yaw, pitch, (if after.onGround then 1 else 0) + (if moves.sneak then 2 else 0) + (if sprint then 4 else 0) + (if after.blocked then 8 else 0))
 		digging(after, now)
@@ -405,6 +510,8 @@ RunService:BindToRenderStep("Farlands", Enum.RenderPriority.Camera.Value + 1, fu
 	end
 	renderer:step(if loading then 0.012 else 0.004)
 	entities:step(dt)
+	talk:step()
+	sounds:step()
 	if icons then icons:step(if loading then 0.01 else 0.003) end
 	window:step()
 end)
@@ -439,6 +546,7 @@ local painter = renderer:start(data)
 if painter then
 	icons = IconSheet.new(painter.models, painter.pixels)
 	window.icons = icons
+	entities.icons = icons
 end
 Loading.show("Joining the Minecraft server…")
 remote:FireServer("ready")

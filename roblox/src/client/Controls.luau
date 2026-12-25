@@ -1,22 +1,24 @@
 --!strict
 -- What the player's hands are doing, on any device, laid out like Minecraft Bedrock. Moving and looking
 -- around stay Roblox's own: its touch stick, its camera, its sensitivity settings.
---   Keyboard: WASD, Space, Shift to sneak, Ctrl or double W to sprint, 1-9 or the wheel, Q to drop, F to swap hands, E for the bag
+--   Keyboard: WASD, Space, Shift to sneak, Ctrl or double W to sprint, 1-9 or the wheel, Q to drop, F to swap hands, E for the bag,
+--             T to say something, the wheel's button to take the same block. Space twice to fly, for those who may
 --   Gamepad:  A jump, B or right stick click to sneak, left stick click to sprint, triggers to break and use,
---             bumpers for the hotbar, down on the D-pad to drop, Y for the bag
+--             bumpers for the hotbar, down on the D-pad to drop, up to say something, Y for the bag
 --   Touch:    tap to use or place (or hit), hold to break, drag to look, buttons to jump, sneak and open the bag
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextChatService = game:GetService("TextChatService")
 local UserInputService = game:GetService("UserInputService")
 local Touch = require(ReplicatedStorage:WaitForChild("Shared").Touch)
 
-export type Moves = { forward: number, left: number, jump: boolean, sneak: boolean, sprint: boolean }
+export type Moves = { forward: number, left: number, jump: boolean, sneak: boolean, sprint: boolean, twice: boolean? } -- twice: jumped twice in a row
 export type Does = {
 	attack: (Vector2?) -> boolean, -- the button went down, or a finger tapped here. True if there was someone to hit
 	use: (Vector2?) -> (), -- the same for using and placing
 	released: () -> (), -- the use button came up
-	slot: (number) -> (), turn: (number) -> (), drop: (boolean) -> (), swap: () -> (), bag: () -> (),
+	slot: (number) -> (), turn: (number) -> (), drop: (boolean) -> (), swap: () -> (), bag: () -> (), talk: () -> (), copy: () -> (),
 }
 
 local Controls = {}
@@ -31,7 +33,7 @@ function Controls.new(does: Does)
 		point = nil :: Vector2?, -- where on the screen, when a finger is doing it; otherwise the crosshair
 		sneaking = false, sprinting = false, -- switched on until switched off
 		jumping = false, -- the button on the screen
-		lastForward = 0,
+		lastForward = 0, lastJump = 0, jumped = false,
 		busy = false, -- something is open on the screen: the hands do nothing
 	}, Controls)
 	self:bind()
@@ -83,6 +85,8 @@ function Controls.bind(self: Controls)
 			self.lastForward = now
 		elseif key == Enum.KeyCode.Q then does.drop(UserInputService:IsKeyDown(Enum.KeyCode.LeftControl))
 		elseif key == Enum.KeyCode.F then does.swap()
+		elseif key == Enum.KeyCode.T or key == Enum.KeyCode.DPadUp then does.talk()
+		elseif input.UserInputType == Enum.UserInputType.MouseButton3 then does.copy()
 		elseif key == Enum.KeyCode.ButtonY then does.bag()
 		elseif key == Enum.KeyCode.DPadDown then does.drop(false)
 		elseif key == Enum.KeyCode.ButtonR1 then does.turn(1)
@@ -144,15 +148,23 @@ function Controls.moves(self: Controls, holdUses: boolean): Moves
 			end
 		end
 	end
-	local move: Vector3 = self.stick:GetMoveVector()
-	local typing = UserInputService:GetFocusedTextBox() ~= nil
+	local chat = TextChatService:FindFirstChildOfClass("ChatInputBarConfiguration")
+	local typing = UserInputService:GetFocusedTextBox() ~= nil or (chat ~= nil and chat.IsFocused)
+	local move: Vector3 = if typing then Vector3.zero else self.stick:GetMoveVector()
 	local function key(code: Enum.KeyCode): boolean return not typing and UserInputService:IsKeyDown(code) end
 	local forward = -move.Z
 	if forward < 0.5 then self.sprinting = false end
 	local sneak = self.sneaking or key(Enum.KeyCode.LeftShift)
+	local jump = self.jumping or key(Enum.KeyCode.Space) or UserInputService:IsGamepadButtonDown(PAD, Enum.KeyCode.ButtonA)
+	local twice = false
+	if jump and not self.jumped then
+		local now = os.clock()
+		twice = now - self.lastJump < 0.35
+		self.lastJump = if twice then 0 else now
+	end
+	self.jumped = jump
 	return {
-		forward = forward, left = -move.X,
-		jump = self.jumping or key(Enum.KeyCode.Space) or UserInputService:IsGamepadButtonDown(PAD, Enum.KeyCode.ButtonA),
+		forward = forward, left = -move.X, jump = jump, twice = twice,
 		sneak = sneak,
 		sprint = not sneak and forward > 0 and (self.sprinting or key(Enum.KeyCode.LeftControl) or (self:device() == "touch" and forward > 0.9)),
 	}
